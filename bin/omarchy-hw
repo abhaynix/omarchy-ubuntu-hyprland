@@ -1,0 +1,99 @@
+#!/bin/bash
+
+# Laptop hardware actions for keybindings (keyboard backlight, touchpad,
+# internal panel / lid, audio output, time and battery toasts).
+# Usage: omarchy-hw <kbd|touchpad|panel|audio-next|time|battery> [up|down|cycle|on|off|toggle]
+
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+action="${1:-}"
+arg="${2:-toggle}"
+
+usage() {
+  echo "Usage: omarchy-hw <kbd|touchpad|panel|audio-next|time|battery> [up|down|cycle|on|off|toggle]" >&2
+  exit 1
+}
+
+say() { notify-send -u low "$@" 2>/dev/null || true; }
+
+kbd_backlight() {
+  local device max cur
+  device=$(basename "$(compgen -G '/sys/class/leds/*kbd_backlight*' | head -n1)" 2>/dev/null || true)
+  [[ -n $device ]] || return 0
+  max=$(brightnessctl -d "$device" max)
+  cur=$(brightnessctl -d "$device" get)
+  case "$arg" in
+    up) cur=$((cur + 1)) ;;
+    down) cur=$((cur - 1)) ;;
+    *) cur=$(((cur + 1) % (max + 1))) ;;
+  esac
+  ((cur > max)) && cur=$max
+  ((cur < 0)) && cur=0
+  brightnessctl -d "$device" set "$cur" >/dev/null
+}
+
+touchpad() {
+  local flag="$STATE_DIR/touchpad-disabled" enabled name
+  case "$arg" in
+    on) enabled=true ;;
+    off) enabled=false ;;
+    *) [[ -f $flag ]] && enabled=true || enabled=false ;;
+  esac
+  while IFS= read -r name; do
+    hyprctl keyword "device[$name]:enabled" "$enabled" >/dev/null
+  done < <(hyprctl devices -j | jq -r '.mice[].name | select(test("touchpad"; "i"))')
+  mkdir -p "$STATE_DIR"
+  if [[ $enabled == true ]]; then rm -f "$flag"; else : >"$flag"; fi
+  say "Touchpad" "Enabled: $enabled"
+}
+
+internal_panel() {
+  local internal external
+  internal=$(hyprctl monitors all -j | jq -r 'first(.[] | select(.name | test("^(eDP|LVDS)"))) | .name // empty')
+  [[ -n $internal ]] || return 0
+  external=$(hyprctl monitors -j | jq -r "[.[] | select(.name != \"$internal\")] | length")
+  if [[ $arg == toggle ]]; then
+    if hyprctl monitors -j | jq -e "any(.[]; .name == \"$internal\")" >/dev/null; then arg=off; else arg=on; fi
+  fi
+  if [[ $arg == off ]]; then
+    # Never turn off the only screen.
+    ((external > 0)) || return 0
+    hyprctl keyword monitor "$internal, disable" >/dev/null
+  else
+    hyprctl reload >/dev/null
+  fi
+}
+
+audio_next() {
+  local sinks current i
+  mapfile -t sinks < <(pactl list short sinks | cut -f2)
+  ((${#sinks[@]} > 0)) || return 0
+  current=$(pactl get-default-sink)
+  for i in "${!sinks[@]}"; do
+    [[ ${sinks[i]} == "$current" ]] && break
+  done
+  current=${sinks[(i + 1) % ${#sinks[@]}]}
+  pactl set-default-sink "$current"
+  say "Audio output" "$current"
+}
+
+battery_status() {
+  local bat
+  for bat in /sys/class/power_supply/BAT*; do
+    [[ -r $bat/capacity ]] || continue
+    say "Battery" "$(<"$bat/capacity")% ($(<"$bat/status"))"
+    return 0
+  done
+  say "Battery" "No battery found"
+}
+
+case "$action" in
+  kbd) kbd_backlight ;;
+  touchpad) touchpad ;;
+  panel) internal_panel ;;
+  audio-next) audio_next ;;
+  time) say "$(date +%H:%M)" "$(date '+%A, %d %B %Y')" ;;
+  battery) battery_status ;;
+  *) usage ;;
+esac
