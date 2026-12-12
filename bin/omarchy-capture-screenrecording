@@ -377,6 +377,7 @@ fi
       else
         printf '{"text":"","class":"inactive","tooltip":""}\n'
       fi
+      exit 0
     fi
     exit "$local_active"
   else
