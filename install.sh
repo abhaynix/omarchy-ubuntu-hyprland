@@ -74,6 +74,10 @@ UBUNTU_PACKAGES=(
   libwayland-dev
   wayland-protocols
   meson
+  build-essential
+  pkg-config
+  libegl-dev
+  eject
   ninja-build
   git
   fastfetch
@@ -305,7 +309,10 @@ backup_if_needed() {
       local file rel_file
       while IFS= read -r -d '' file; do
         rel_file="${file#"$src"/}"
-        [[ $rel_file == "gpu-env.conf" ]] && continue
+        # Generated per machine by this installer; differences are expected.
+        case "$rel_file" in
+          gpu-env.conf | bindings/active-region.conf | bindings/active-jis.conf) continue ;;
+        esac
         if [[ ! -f $dst/$rel_file ]] || ! cmp -s "$file" "$dst/$rel_file"; then
           needs_backup=true
           break

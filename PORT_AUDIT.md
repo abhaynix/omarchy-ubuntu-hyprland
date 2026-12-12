@@ -1,5 +1,69 @@
 # Omarchy -> Ubuntu 26.04.1 LTS Port Audit (`PORT_AUDIT.md`)
 Automated comparison of [`./ubuntu-hyprland-port`](ubuntu-hyprland-port) against upstream [`./omarchy-src`](omarchy-src) (`4.0.0.alpha`, commit `f31299d`).
+## Verification (2026-12-13) — read this first
+
+The "25 / 25 (100%) parity" figure below is a **design mapping, not a test result**. Testing disproved it. Use this section as the current status.
+
+Test environment: Ubuntu 26.04 chroot with the real archive packages, headless `sway` for client programs. No GPU, so **Hyprland itself was never started**.
+
+| Check | Result |
+|---|---|
+| All `install.sh` apt packages exist in `resolute` | Pass |
+| `install.sh --skip-packages` from clean HOME, then repeat run | Pass (after fix) |
+| `Hyprland --verify-config` (0.53.3), all 24 themes | Pass (failed before this change) |
+| GTK4 popups, toast deck, OTP redaction, history, bar reorder render | Pass |
+| Waybar with repo config | Pass with `battery` removed (test machine has none) |
+| `wf-recorder` writes a file, `tesseract` reads test text | Pass (smoke test only) |
+| `mpvpaper` source build | Pass |
+| Upstream static keybindings (`o.bind` literals) | 160 / 189 (was 129 / 189) |
+| hyprbars / hyprscrolling plugins, toast/popup placement, gestures, lid switch, NVIDIA + Intel, lock/idle, webcam, voxtype, QR | **Not tested. Needs the real laptop.** |
+
+### Fixed in this change
+- `bindings.conf`: a comma in a description broke the "record region without audio" bind.
+- `windows.conf`: `hyprbars:no_bar` rules failed config verification, so `install.sh` exited 1.
+- `windows.conf`: popups and toasts had no window rules and would tile.
+- `install.sh`: every repeat run made a new backup of `~/.config/hypr`.
+- 31 keybindings added (laptop, media, resize, group, menu, lid), with `bin/omarchy-hw`.
+
+### Upstream static keybindings still missing
+Loop-generated binds are not counted by this check.
+
+| Upstream file | Keys | Action |
+|---|---|---|
+| `applications.lua` | `SUPER + ALT + SHIFT + F` | File manager (cwd) |
+| `applications.lua` | `SUPER + ALT + RETURN` | Tmux |
+| `applications.lua` | `SUPER + CTRL + RETURN` | Herdr |
+| `applications.lua` | `SUPER + SHIFT + Q` | Calculator |
+| `applications.lua` | `XF86Calculator` | Calculator |
+| `applications.lua` | `SUPER + SHIFT + ALT + M` | Music TUI |
+| `applications.lua` | `SUPER + SHIFT + D` | Docker |
+| `applications.lua` | `SUPER + SHIFT + O` | Obsidian |
+| `applications.lua` | `SUPER + SHIFT + W` | Omawrite |
+| `input-method.lua` | `CTRL + SPACE` | Direct input for the terminal prefix |
+| `media.lua` | `SHIFT + XF86AudioPause` | Switch media source |
+| `media.lua` | `SHIFT + XF86AudioPlay` | Switch media source |
+| `utilities.lua` | `SUPER + D` | Agent dialogue |
+| `utilities.lua` | `SUPER + CTRL + H` | Hardware menu |
+| `utilities.lua` | `SUPER + SHIFT + code:201` | Omarchy menu |
+| `utilities.lua` | `SUPER + ALT + K` | Tmux keybindings |
+| `utilities.lua` | `SUPER + CTRL + K` | Herdr keybindings |
+| `utilities.lua` | `SUPER + CTRL + comma` | Control notifications with the keyboard |
+| `utilities.lua` | `SUPER + CTRL + ALT + Delete` | Toggle laptop display mirroring |
+| `utilities.lua` | `switch:on:Apple SMC power/lid events` | (unnamed) |
+| `utilities.lua` | `switch:off:Apple SMC power/lid events` | (unnamed) |
+| `utilities.lua` | `switch:on:cros_ec_buttons` | (unnamed) |
+| `utilities.lua` | `switch:off:cros_ec_buttons` | (unnamed) |
+| `utilities.lua` | `switch:on:gpio-keys` | (unnamed) |
+| `utilities.lua` | `switch:off:gpio-keys` | (unnamed) |
+| `utilities.lua` | `SUPER + CTRL + S` | Share |
+| `utilities.lua` | `SUPER + CTRL + R` | Set reminder |
+| `utilities.lua` | `SUPER + CTRL + ALT + R` | Show reminders |
+| `utilities.lua` | `SUPER + CTRL + D` | Display |
+
+---
+
+> Sections below are from the earlier audit. Their file and line counts predate this change and were not re-verified.
+
 ## Executive Summary
 - **Target OS & Compositor**: Ubuntu 26.04.1 LTS (`Resolute Raccoon`), targeting packaged **Hyprland `0.53.3+ds-4`** with `hyprland-plugin-hyprbars` (`0.53.0-1`) & `hyprland-plugin-hyprscrolling` (`0.53.0-1`).
 - **Host GPU Profile**: Hybrid Intel UHD Graphics 630 (`0x8086:0x3e9b`, `boot_vga=1`, driving `eDP-1` at `1920x1080@60Hz`) + NVIDIA Quadro T2000 (`0x10de:0x1fb8`, `boot_vga=0`, driver `595.99.02`).
