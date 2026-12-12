@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# Show current icon set (default: papercraft)
+
+set -euo pipefail
+
+ICONS_NAME_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/icons.name"
+
+name=$(cat "$ICONS_NAME_PATH" 2>/dev/null || true)
+[[ -n $name ]] || name="papercraft"
+
+if [[ ${1:-} == "--id" ]]; then
+  printf '%s\n' "$name"
+else
+  sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$name"
+fi

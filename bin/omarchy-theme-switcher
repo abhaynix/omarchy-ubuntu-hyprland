@@ -1,0 +1,50 @@
+#!/bin/bash
+
+# Interactive Rofi theme switcher with preview icons
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+USER_THEMES_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CURRENT_THEME=$(cat "$STATE_DIR/current/theme.name" 2>/dev/null || true)
+
+find_preview() {
+  local folder="$1"
+  local dir
+  for dir in "$USER_THEMES_PATH/$folder" "$OMARCHY_THEMES_PATH/$folder"; do
+    for ext in png jpg jpeg webp; do
+      if [[ -f $dir/preview.$ext ]]; then
+        printf '%s\n' "$dir/preview.$ext"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+mapfile -t folders < <("$OMARCHY_PATH/bin/omarchy-theme-list" --folders)
+if (( ${#folders[@]} == 0 )); then
+  echo "No themes found" >&2
+  exit 1
+fi
+
+active_row=0
+menu_input=""
+for i in "${!folders[@]}"; do
+  folder="${folders[$i]}"
+  label=$(sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$folder")
+  [[ $folder == "$CURRENT_THEME" ]] && active_row="$i"
+  if preview=$(find_preview "$folder"); then
+    menu_input+="${label}"$'\0icon\x1f'"${preview}"$'\n'
+  else
+    menu_input+="${label}"$'\n'
+  fi
+done
+
+chosen=$(printf '%s' "$menu_input" | rofi -dmenu -i -show-icons -selected-row "$active_row" -p "Theme") || exit 0
+[[ -n $chosen ]] || exit 0
+
+"$OMARCHY_PATH/bin/omarchy-theme-set" "$chosen"
+notify-send -u low "Omarchy Theme" "Applied $chosen" 2>/dev/null || true

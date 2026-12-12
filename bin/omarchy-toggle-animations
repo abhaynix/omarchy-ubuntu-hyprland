@@ -1,0 +1,8 @@
+#!/bin/bash
+
+# Toggle Hyprland animations on/off
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+"$OMARCHY_PATH/bin/omarchy-hyprland-toggle" no-animations toggle

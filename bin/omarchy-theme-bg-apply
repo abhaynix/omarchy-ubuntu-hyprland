@@ -1,0 +1,106 @@
+#!/bin/bash
+
+# Apply the current wallpaper (still image via swaybg, or animated video/GIF + intro via mpvpaper)
+
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CURRENT_BACKGROUND_LINK="$STATE_DIR/current/background"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy"
+
+target="${1:-$CURRENT_BACKGROUND_LINK}"
+intro="${2:-}"
+
+if [[ -L $target ]]; then
+  target=$(readlink -f "$target" 2>/dev/null || true)
+fi
+
+if [[ -n $intro && -L $intro ]]; then
+  intro=$(readlink -f "$intro" 2>/dev/null || true)
+fi
+
+[[ -n $target && -f $target ]] || exit 0
+[[ -n ${WAYLAND_DISPLAY:-} ]] || exit 0
+
+is_animated() {
+  case "${1,,}" in
+    *.mp4 | *.m4v | *.mov | *.webm | *.mkv | *.avi | *.gif) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+kill_pids() {
+  if (( $# > 0 )); then
+    kill "$@" 2>/dev/null || true
+  fi
+}
+
+stop_existing_wallpapers() {
+  local old_swaybg old_mpvpaper
+  old_swaybg=$(pgrep -x swaybg 2>/dev/null || true)
+  old_mpvpaper=$(pgrep -x mpvpaper 2>/dev/null || true)
+  # shellcheck disable=SC2086
+  kill_pids $old_swaybg $old_mpvpaper
+}
+
+start_swaybg() {
+  local img="$1"
+  command -v swaybg >/dev/null 2>&1 || return 1
+  setsid swaybg -i "$img" -m fill >/dev/null 2>&1 </dev/null &
+}
+
+start_mpvpaper_loop() {
+  local media="$1"
+  local old_swaybg old_mpvpaper
+  old_swaybg=$(pgrep -x swaybg 2>/dev/null || true)
+  old_mpvpaper=$(pgrep -x mpvpaper 2>/dev/null || true)
+
+  setsid mpvpaper -o "no-audio loop-file=inf hwdec=auto-safe" ALL "$media" >/dev/null 2>&1 </dev/null &
+  sleep 0.3
+  # shellcheck disable=SC2086
+  kill_pids $old_mpvpaper $old_swaybg
+}
+
+if is_animated "$target"; then
+  if command -v mpvpaper >/dev/null 2>&1; then
+    if [[ -n $intro && -f $intro ]]; then
+      stop_existing_wallpapers
+      (
+        mpvpaper -o "no-audio loop-file=no keep-open=no hwdec=auto-safe" ALL "$intro" >/dev/null 2>&1 || true
+        exec mpvpaper -o "no-audio loop-file=inf hwdec=auto-safe" ALL "$target" >/dev/null 2>&1
+      ) </dev/null &
+    else
+      start_mpvpaper_loop "$target"
+    fi
+  elif command -v ffmpeg >/dev/null 2>&1 && command -v swaybg >/dev/null 2>&1; then
+    mkdir -p "$CACHE_DIR"
+    fallback_img="$CACHE_DIR/bg-fallback.png"
+    if ffmpeg -y -loglevel error -i "$target" -vframes 1 "$fallback_img" 2>/dev/null; then
+      old_swaybg=$(pgrep -x swaybg 2>/dev/null || true)
+      old_mpvpaper=$(pgrep -x mpvpaper 2>/dev/null || true)
+      start_swaybg "$fallback_img"
+      sleep 0.2
+      # shellcheck disable=SC2086
+      kill_pids $old_swaybg $old_mpvpaper
+    fi
+  fi
+  exit 0
+fi
+
+# Still image target
+old_swaybg=$(pgrep -x swaybg 2>/dev/null || true)
+old_mpvpaper=$(pgrep -x mpvpaper 2>/dev/null || true)
+
+if [[ -n $intro && -f $intro ]] && command -v mpvpaper >/dev/null 2>&1; then
+  # Start swaybg underneath first so when the one-shot intro exits, the still image is already visible
+  start_swaybg "$target" || true
+  sleep 0.15
+  # shellcheck disable=SC2086
+  kill_pids $old_swaybg $old_mpvpaper
+  setsid mpvpaper -o "no-audio loop-file=no keep-open=no hwdec=auto-safe" ALL "$intro" >/dev/null 2>&1 </dev/null &
+else
+  start_swaybg "$target" || exit 0
+  sleep 0.2
+  # shellcheck disable=SC2086
+  kill_pids $old_swaybg $old_mpvpaper
+fi

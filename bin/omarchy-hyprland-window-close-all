@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Close all open Hyprland windows and jump to workspace 1
+
+set -euo pipefail
+
+batch=$(hyprctl clients -j | jq -r '[.[].address | select(length > 0) | "dispatch closewindow address:\(.)"] | join(" ; ")')
+if [[ -n $batch ]]; then
+  hyprctl --batch "$batch" >/dev/null
+fi
+hyprctl dispatch workspace 1 >/dev/null

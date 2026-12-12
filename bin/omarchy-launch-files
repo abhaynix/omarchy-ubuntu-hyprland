@@ -1,0 +1,9 @@
+#!/bin/bash
+
+# Launch default file manager (Nautilus)
+
+if command -v nautilus >/dev/null 2>&1; then
+  exec nautilus --new-window "${1:-$HOME}"
+else
+  exec xdg-open "${1:-$HOME}"
+fi

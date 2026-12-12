@@ -1,0 +1,15 @@
+configuration {
+    modi: "drun,run,window";
+    show-icons: true;
+    display-drun: "Apps";
+    display-run: "Run";
+    display-window: "Windows";
+    drun-display-format: "{name}";
+    font: "JetBrainsMono Nerd Font 11";
+    terminal: "ghostty";
+    matching: "fuzzy";
+    sort: true;
+    case-sensitive: false;
+}
+
+@theme "~/.local/state/omarchy/current/theme/rofi.rasi"

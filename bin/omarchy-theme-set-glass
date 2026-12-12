@@ -1,0 +1,95 @@
+#!/bin/bash
+
+# Apply or remove Frosted Glass CSS/config blur overrides for Ghostty, GTK4, Waybar, Rofi, Mako, and SwayOSD
+# Adapted from omarchy-src/bin/omarchy-theme-set-glass
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+THEME_DIR="${1:-$STATE_DIR/current/theme}"
+TOGGLES_DIR="$STATE_DIR/toggles/hypr"
+GLASS_CSS="$OMARCHY_PATH/assets/gtk/glass.css"
+
+GLASSY=false
+if [[ -f $TOGGLES_DIR/window-glassy.conf || -f $TOGGLES_DIR/window-glassy.lua ]]; then
+  GLASSY=true
+fi
+
+status=0
+
+regex() {
+  sed 's/[][\\.*^$/]/\\&/g' <<<"$1"
+}
+
+remove_block() {
+  local file="$1" open="$2" close="$3"
+  local begin end
+
+  [[ -f $file ]] && grep -qF "$open omarchy-glass begin" "$file" || return 0
+  begin=$(regex "$open omarchy-glass begin")
+  end=$(regex "$open omarchy-glass end$close")
+
+  local added_newline=false
+  grep -qxF "$open omarchy-glass begin after a line without a newline$close" "$file" && added_newline=true
+  sed --follow-symlinks -i "/^$begin/,/^$end\$/d" "$file" || return 1
+  if [[ $added_newline == "true" && -s $file && -z $(tail -c 1 "$file") ]]; then
+    truncate -s -1 "$file" || return 1
+  fi
+}
+
+append_block() {
+  local file="$1" open="$2" close="$3" lines="$4"
+  if [[ -s $file && -n $(tail -c 1 "$file") ]]; then
+    printf '\n%s\n%s\n%s\n' "$open omarchy-glass begin after a line without a newline$close" "$lines" "$open omarchy-glass end$close" >>"$file"
+  else
+    printf '%s\n%s\n%s\n' "$open omarchy-glass begin$close" "$lines" "$open omarchy-glass end$close" >>"$file"
+  fi
+}
+
+apply_glass_snippet() {
+  local target_file="$1" snippet_file="$2" open="$3" close="$4"
+  [[ -f $target_file ]] || return 0
+  remove_block "$target_file" "$open" "$close" || return 1
+  if [[ $GLASSY == "true" && -f $snippet_file ]]; then
+    local content
+    content=$(<"$snippet_file")
+    [[ -n $content ]] && append_block "$target_file" "$open" "$close" "$content"
+  fi
+}
+
+# 1. Ghostty custom GTK backdrop-filter CSS + btop cleanup
+if [[ -f $THEME_DIR/ghostty.conf ]]; then
+  remove_block "$THEME_DIR/ghostty.conf" "#" "" || status=1
+  if [[ $GLASSY == "true" && -f $GLASS_CSS ]]; then
+    append_block "$THEME_DIR/ghostty.conf" "#" "" "gtk-custom-css = $GLASS_CSS" || status=1
+  fi
+fi
+
+if [[ -f $THEME_DIR/btop.theme ]]; then
+  remove_block "$THEME_DIR/btop.theme" "#" "" || status=1
+fi
+
+# 2. Frosted Glass CSS / config overrides for Waybar, Rofi, Mako, SwayOSD
+apply_glass_snippet "$THEME_DIR/waybar.css" "$THEME_DIR/waybar-glass.css" "/*" " */" || status=1
+apply_glass_snippet "$THEME_DIR/rofi.rasi" "$THEME_DIR/rofi-glass.rasi" "/*" " */" || status=1
+apply_glass_snippet "$THEME_DIR/mako.conf" "$THEME_DIR/mako-glass.conf" "#" "" || status=1
+apply_glass_snippet "$THEME_DIR/swayosd.css" "$THEME_DIR/swayosd-glass.css" "/*" " */" || status=1
+
+# 3. User GTK-4.0 css + live reloads when toggled at runtime (no theme-dir arg)
+if (( $# == 0 )); then
+  gtk_css="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/gtk.css"
+  remove_block "$gtk_css" "/*" " */" || status=1
+  if [[ $GLASSY == "true" && -f $GLASS_CSS ]]; then
+    { mkdir -p "${gtk_css%/*}" &&
+      append_block "$gtk_css" "/*" " */" "@import url(\"file://$GLASS_CSS\");"; } || status=1
+  fi
+
+  if [[ ${OMARCHY_THEME_HEADLESS:-} != "1" ]]; then
+    pgrep -x waybar >/dev/null 2>&1 && pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true
+    pgrep -x mako >/dev/null 2>&1 && command -v makoctl >/dev/null 2>&1 && makoctl reload >/dev/null 2>&1 || true
+    pkill -SIGUSR2 -x ghostty >/dev/null 2>&1 || true
+  fi
+fi
+
+exit $status

@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Toggle the Quake console special workspace, spawning Ghostty if empty
+
+set -euo pipefail
+
+has_qconsole=$(hyprctl clients -j 2>/dev/null | jq '[.[] | select(.workspace.name == "special:qconsole")] | length')
+if [[ ${has_qconsole:-0} == "0" ]]; then
+  hyprctl dispatch exec "[workspace special:qconsole silent] ghostty --class=org.omarchy.terminal" >/dev/null
+fi
+hyprctl dispatch togglespecialworkspace qconsole >/dev/null

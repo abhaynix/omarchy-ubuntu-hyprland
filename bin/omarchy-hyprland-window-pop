@@ -1,0 +1,18 @@
+#!/bin/bash
+
+# Pop out active window as floating, centered, pinned overlay (Hyprland 0.53.3)
+
+set -euo pipefail
+
+width=${1:-1100}
+height=${2:-750}
+
+read -r pinned addr < <(hyprctl activewindow -j | jq -r '"\(.pinned // false) \(.address // "")"')
+[[ -n $addr ]] || exit 0
+window="address:$addr"
+
+if [[ $pinned == "true" ]]; then
+  hyprctl --batch "dispatch pin $window ; dispatch togglefloating $window ; dispatch tagwindow -pop $window" >/dev/null
+else
+  hyprctl --batch "dispatch togglefloating $window ; dispatch resizewindowpixel exact $width $height,$window ; dispatch centerwindow ; dispatch pin $window ; dispatch alterzorder top,$window ; dispatch tagwindow +pop $window" >/dev/null
+fi

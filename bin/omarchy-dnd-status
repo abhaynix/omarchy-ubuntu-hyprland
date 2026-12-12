@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Output Waybar JSON for Do Not Disturb indicator (omarchy-notify-daemon + mako)
+
+STATE_DND="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/dnd"
+
+if [[ -f "$STATE_DND" ]] || (command -v makoctl >/dev/null 2>&1 && makoctl mode 2>/dev/null | grep -qx 'do-not-disturb'); then
+  printf '{"text":"󰂛","tooltip":"Do Not Disturb active (click to enable notifications)","class":"active"}\n'
+else
+  printf '{"text":"","tooltip":""}\n'
+fi

@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Toggle microphone mute with SwayOSD (falling back to wpctl)
+
+set -euo pipefail
+
+if pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/null 2>&1; then
+  swayosd-client --input-volume mute-toggle
+else
+  wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+fi

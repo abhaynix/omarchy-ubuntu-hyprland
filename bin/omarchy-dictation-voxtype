@@ -1,0 +1,27 @@
+#!/bin/bash
+
+# Record dictation using Voxtype (upstream voxtype binary or native Ubuntu omarchy-voxtype)
+# Usage: omarchy-dictation-voxtype <start|stop|toggle>
+
+set -euo pipefail
+
+vox_cmd="omarchy-voxtype"
+if command -v voxtype >/dev/null 2>&1; then
+  vox_cmd="voxtype"
+fi
+
+case "${1:-}" in
+  start | toggle)
+    exec "$vox_cmd" record "$1"
+    ;;
+  stop)
+    if [[ $("$vox_cmd" status 2>/dev/null || echo "stopped") == "stopped" ]]; then
+      exit 0
+    fi
+    exec "$vox_cmd" record stop
+    ;;
+  *)
+    echo "Usage: omarchy-dictation-voxtype <start|stop|toggle>" >&2
+    exit 1
+    ;;
+esac

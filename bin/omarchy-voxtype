@@ -1,0 +1,316 @@
+#!/bin/bash
+
+# Native Ubuntu voice-to-text (Voxtype-compatible) controller using pw-record + whisper.cpp + wtype/ydotool/wl-copy
+# Usage: omarchy-voxtype <record <start|stop|toggle> | status [--json] | setup [--download]>
+
+set -euo pipefail
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}/voxtype"
+STATE_FILE="$RUNTIME_DIR/state"
+PID_FILE="$RUNTIME_DIR/record.pid"
+AUDIO_FILE="$RUNTIME_DIR/recording.wav"
+MPRIS_PAUSED_FILE="$RUNTIME_DIR/mpris_paused"
+MODEL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/models"
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
+DEFAULT_CONFIG="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}/config/voxtype/config.toml"
+
+mkdir -p "$RUNTIME_DIR" "$MODEL_DIR"
+
+read_toml_val() {
+  local key="$1" default="$2" file="$CONFIG_FILE"
+  [[ -f $file ]] || file="$DEFAULT_CONFIG"
+  if [[ -f $file ]]; then
+    local val
+    val=$(awk -F'=' -v k="$key" '
+      $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+        sub(/^[^=]*=[[:space:]]*/, "");
+        sub(/[[:space:]]*#.*$/, "");
+        gsub(/^["'\'']|["'\'']$/, "");
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "");
+        print; exit
+      }' "$file")
+    [[ -n $val ]] && { echo "$val"; return; }
+  fi
+  echo "$default"
+}
+
+set_state() {
+  printf '%s\n' "$1" >"$STATE_FILE"
+  pkill -RTMIN+10 waybar 2>/dev/null || true
+}
+
+get_state() {
+  if [[ -f $PID_FILE ]]; then
+    local pid
+    pid=$(<"$PID_FILE")
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      echo "recording"
+      return
+    fi
+  fi
+  if [[ -f $STATE_FILE ]]; then
+    cat "$STATE_FILE"
+  else
+    echo "idle"
+  fi
+}
+
+find_whisper_bin() {
+  for bin in whisper-cli whisper-cpp whisper; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      echo "$bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+resolve_model_path() {
+  local model="$1"
+  if [[ -f $model ]]; then
+    echo "$model"
+    return 0
+  fi
+  local candidate="$MODEL_DIR/ggml-${model}.bin"
+  if [[ -f $candidate ]]; then
+    echo "$candidate"
+    return 0
+  fi
+  return 1
+}
+
+download_model() {
+  local model="$1"
+  local dest="$MODEL_DIR/ggml-${model}.bin"
+  local url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${model}.bin"
+
+  if [[ -f $dest ]]; then
+    echo "Model already present: $dest"
+    return 0
+  fi
+
+  notify-send -u low "Voxtype Setup" "Downloading Whisper model ($model)..." 2>/dev/null || true
+  if command -v curl >/dev/null 2>&1; then
+    curl -fL --progress-bar "$url" -o "${dest}.tmp" && mv "${dest}.tmp" "$dest"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --show-progress "$url" -O "${dest}.tmp" && mv "${dest}.tmp" "$dest"
+  else
+    echo "Neither curl nor wget found" >&2
+    return 1
+  fi
+  notify-send -u low "Voxtype Ready" "Model $model downloaded to $dest" 2>/dev/null || true
+}
+
+pause_mpris() {
+  [[ $(read_toml_val "pause_media" "true") == "true" ]] || return 0
+  command -v playerctl >/dev/null 2>&1 || return 0
+  if [[ $(playerctl status 2>/dev/null || true) == "Playing" ]]; then
+    playerctl pause 2>/dev/null && touch "$MPRIS_PAUSED_FILE" || true
+  fi
+}
+
+resume_mpris() {
+  [[ -f $MPRIS_PAUSED_FILE ]] || return 0
+  rm -f "$MPRIS_PAUSED_FILE"
+  command -v playerctl >/dev/null 2>&1 && playerctl play 2>/dev/null || true
+}
+
+start_recording() {
+  if [[ -f $PID_FILE ]]; then
+    local old_pid
+    old_pid=$(<"$PID_FILE")
+    if [[ $old_pid =~ ^[0-9]+$ ]] && kill -0 "$old_pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+
+  local sample_rate
+  sample_rate=$(read_toml_val "sample_rate" "16000")
+  rm -f "$AUDIO_FILE"
+
+  pause_mpris
+
+  if command -v pw-record >/dev/null 2>&1; then
+    pw-record --rate="$sample_rate" --channels=1 --format=s16 "$AUDIO_FILE" >/dev/null 2>&1 &
+  elif command -v arecord >/dev/null 2>&1; then
+    arecord -q -f S16_LE -r "$sample_rate" -c 1 "$AUDIO_FILE" >/dev/null 2>&1 &
+  else
+    resume_mpris
+    notify-send -u critical "Dictation Error" "Neither pw-record nor arecord is installed" 2>/dev/null || true
+    exit 1
+  fi
+
+  echo "$!" >"$PID_FILE"
+  set_state "recording"
+
+  if [[ $(read_toml_val "on_recording_start" "false") == "true" ]]; then
+    notify-send -u low -t 1500 "Dictation" "Listening..." 2>/dev/null || true
+  fi
+}
+
+output_text() {
+  local text="$1"
+  local mode fallback
+  mode=$(read_toml_val "mode" "type")
+  fallback=$(read_toml_val "fallback_to_clipboard" "true")
+
+  if [[ $mode == "type" ]]; then
+    if command -v wtype >/dev/null 2>&1; then
+      local delay
+      delay=$(read_toml_val "type_delay_ms" "1")
+      if wtype -d "$delay" -- "$text" 2>/dev/null; then
+        return 0
+      fi
+    fi
+    if command -v ydotool >/dev/null 2>&1; then
+      if ydotool type -- "$text" 2>/dev/null; then
+        return 0
+      fi
+    fi
+    [[ $fallback == "true" ]] || return 1
+  fi
+
+  if command -v wl-copy >/dev/null 2>&1; then
+    printf '%s' "$text" | wl-copy
+    notify-send -u low -t 2500 "Dictation copied" "$text" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+transcribe_audio() {
+  local model language translate whisper_bin model_path text=""
+  model=$(read_toml_val "model" "base.en")
+  language=$(read_toml_val "language" "en")
+  translate=$(read_toml_val "translate" "false")
+
+  if whisper_bin=$(find_whisper_bin); then
+    if ! model_path=$(resolve_model_path "$model"); then
+      download_model "$model" || {
+        notify-send -u critical "Dictation Error" "Failed to download Whisper model: $model" 2>/dev/null || true
+        return 1
+      }
+      model_path=$(resolve_model_path "$model")
+    fi
+
+    local args=(-m "$model_path" -f "$AUDIO_FILE" -nt -np)
+    [[ $language != "auto" ]] && args+=(-l "$language")
+    [[ $translate == "true" ]] && args+=(--translate)
+
+    text=$("$whisper_bin" "${args[@]}" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr '\n' ' ' | sed -e 's/[[:space:]]*$//')
+  elif python3 -c "import faster_whisper" 2>/dev/null; then
+    text=$(python3 - "$AUDIO_FILE" "$model" "$language" <<'PY'
+import sys
+from faster_whisper import WhisperModel
+audio, model_name, lang = sys.argv[1], sys.argv[2], sys.argv[3]
+model = WhisperModel(model_name, device="cpu", compute_type="int8")
+kwargs = {} if lang == "auto" else {"language": lang}
+segments, _ = model.transcribe(audio, **kwargs)
+print(" ".join(s.text.strip() for s in segments).strip())
+PY
+)
+  else
+    notify-send -u critical "Dictation Error" "Install whisper.cpp (whisper-cli) or faster-whisper" 2>/dev/null || true
+    return 1
+  fi
+
+  printf '%s' "$text"
+}
+
+stop_recording() {
+  if [[ ! -f $PID_FILE ]]; then
+    set_state "idle"
+    resume_mpris
+    return 0
+  fi
+
+  local pid
+  pid=$(<"$PID_FILE")
+  rm -f "$PID_FILE"
+
+  if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    kill -INT "$pid" 2>/dev/null || true
+    local count=0
+    while kill -0 "$pid" 2>/dev/null && ((count < 30)); do
+      sleep 0.05
+      ((count++))
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+
+  resume_mpris
+
+  if [[ ! -s $AUDIO_FILE ]]; then
+    set_state "idle"
+    return 0
+  fi
+
+  set_state "transcribing"
+  if [[ $(read_toml_val "on_recording_stop" "false") == "true" ]]; then
+    notify-send -u low -t 1500 "Dictation" "Transcribing..." 2>/dev/null || true
+  fi
+
+  local text
+  text=$(transcribe_audio || true)
+  rm -f "$AUDIO_FILE"
+
+  if [[ -n $text ]]; then
+    output_text "$text" || true
+    if [[ $(read_toml_val "on_transcription" "false") == "true" ]]; then
+      notify-send -u low -t 3000 "Dictation" "$text" 2>/dev/null || true
+    fi
+  fi
+
+  set_state "idle"
+}
+
+status_cmd() {
+  local st
+  st=$(get_state)
+  if [[ ${1:-} == "--json" ]]; then
+    case "$st" in
+      recording)
+        printf '{"text":"󰍬 REC","class":"recording","tooltip":"Dictation recording (Alt+Space to stop)"}\n'
+        ;;
+      transcribing)
+        printf '{"text":"󰔟 ...","class":"transcribing","tooltip":"Transcribing speech..."}\n'
+        ;;
+      *)
+        printf '{"text":"","class":"idle","tooltip":"Dictation idle (Alt+Space to start)"}\n'
+        ;;
+    esac
+  else
+    echo "$st"
+  fi
+}
+
+case "${1:-}" in
+  record)
+    case "${2:-}" in
+      start) start_recording ;;
+      stop) stop_recording ;;
+      toggle)
+        if [[ $(get_state) == "recording" ]]; then
+          stop_recording
+        else
+          start_recording
+        fi
+        ;;
+      *)
+        echo "Usage: omarchy-voxtype record <start|stop|toggle>" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  status)
+    status_cmd "${2:-}"
+    ;;
+  setup)
+    model=$(read_toml_val "model" "base.en")
+    download_model "$model"
+    ;;
+  *)
+    echo "Usage: omarchy-voxtype <record <start|stop|toggle> | status [--json] | setup [--download]>" >&2
+    exit 1
+    ;;
+esac

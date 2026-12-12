@@ -1,0 +1,6 @@
+#!/bin/bash
+
+# Waybar status indicator for active screen recording
+# Usage: omarchy-screenrecord-status
+
+exec omarchy-capture-screenrecording --status-json

@@ -1,0 +1,45 @@
+#!/bin/bash
+
+# Interactive Rofi icon set switcher
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+USER_SETS_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/icons"
+OMARCHY_SETS_PATH="$OMARCHY_PATH/icons"
+
+current=$("$OMARCHY_PATH/bin/omarchy-icons-current" --id)
+mapfile -t sets < <("$OMARCHY_PATH/bin/omarchy-icons-list" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
+
+find_preview() {
+  local set_path="$1" preview_name
+  for preview_name in preview.png preview.jpg preview.jpeg preview.webp; do
+    if [[ -f $set_path/$preview_name ]]; then
+      printf '%s\n' "$set_path/$preview_name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+active_row=0
+menu_input=""
+for i in "${!sets[@]}"; do
+  set_id="${sets[$i]}"
+  label=$(sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$set_id")
+  [[ $set_id == "$current" ]] && active_row="$i"
+
+  preview=""
+  preview=$(find_preview "$USER_SETS_PATH/$set_id" || find_preview "$OMARCHY_SETS_PATH/$set_id" || true)
+  if [[ -n $preview ]]; then
+    menu_input+="${label}"$'\0icon\x1f'"${preview}"$'\n'
+  else
+    menu_input+="${label}"$'\n'
+  fi
+done
+
+chosen=$(printf '%s' "$menu_input" | rofi -dmenu -i -show-icons -selected-row "$active_row" -p "Icons") || exit 0
+[[ -n $chosen ]] || exit 0
+
+"$OMARCHY_PATH/bin/omarchy-icons-set" "$chosen"
+notify-send -u low "Omarchy Icons" "Applied $chosen icon set" 2>/dev/null || true

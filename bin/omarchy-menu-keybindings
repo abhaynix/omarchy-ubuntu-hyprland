@@ -1,0 +1,54 @@
+#!/bin/bash
+
+# Searchable Hyprland keybindings menu using Rofi
+
+set -euo pipefail
+
+rows=""
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+  rows=$(hyprctl binds -j 2>/dev/null | jq -r '
+    .[]
+    | select((.description // "") != "")
+    | [
+        (
+          (if (.modmask % 128) >= 64 then ["SUPER"] else [] end) +
+          (if (.modmask % 16) >= 8 then ["ALT"] else [] end) +
+          (if (.modmask % 8) >= 4 then ["CTRL"] else [] end) +
+          (if (.modmask % 2) >= 1 then ["SHIFT"] else [] end) +
+          [.key]
+        ) | join(" + "),
+        .description,
+        .dispatcher,
+        .arg
+      ]
+    | "\(.[0])\t— \(.[1])\t[\(.[2]) \(.[3])]"
+  ')
+else
+  conf="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.conf"
+  if [[ -f $conf ]]; then
+    rows=$(awk -F',' '
+      /^[[:space:]]*bind[a-z]*[[:space:]]*=/ {
+        line = $0
+        sub(/^[^=]+=[[:space:]]*/, "", line)
+        split(line, f, ",")
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[1])
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[2])
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[3])
+        gsub(/\$mainMod/, "SUPER", f[1])
+        if (f[3] != "") printf "%s + %s — %s\n", f[1], f[2], f[3]
+      }
+    ' "$conf")
+  fi
+fi
+
+[[ -n $rows ]] || exit 0
+chosen=$(printf '%s\n' "$rows" | rofi -dmenu -i -p "Keybindings") || exit 0
+[[ -n $chosen ]] || exit 0
+
+if [[ $chosen =~ \[([^[:space:]]+)[[:space:]]*(.*)\]$ ]]; then
+  dispatcher="${BASH_REMATCH[1]}"
+  arg="${BASH_REMATCH[2]}"
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+    hyprctl dispatch "$dispatcher" "$arg" >/dev/null 2>&1 || true
+  fi
+fi

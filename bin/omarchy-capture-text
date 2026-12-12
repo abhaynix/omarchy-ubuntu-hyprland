@@ -1,0 +1,41 @@
+#!/bin/bash
+
+# Extract text from a screenshot region using grim + slurp + tesseract -> wl-copy
+# Usage: omarchy-capture-text
+
+set -euo pipefail
+
+for cmd in grim slurp tesseract wl-copy; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    notify-send -u critical "OCR Error" "Missing required command: $cmd" 2>/dev/null || true
+    echo "Missing required command: $cmd" >&2
+    exit 1
+  fi
+done
+
+FREEZE_PID=""
+cleanup_freeze() {
+  [[ -n $FREEZE_PID ]] && kill "$FREEZE_PID" 2>/dev/null || true
+}
+trap cleanup_freeze EXIT
+
+if command -v hyprpicker >/dev/null 2>&1; then
+  hyprpicker -r -z >/dev/null 2>&1 &
+  FREEZE_PID=$!
+  sleep 0.1
+fi
+
+SELECTION=$(slurp 2>/dev/null || true)
+[[ -z $SELECTION ]] && exit 0
+
+TEXT=$(grim -g "$SELECTION" - | tesseract stdin stdout --oem 1 --psm 6 -l "${OMARCHY_OCR_LANGS:-eng}" --dpi 300 -c preserve_interword_spaces=1 2>/dev/null || true)
+TEXT=$(printf '%s' "$TEXT" | sed -e 's/[[:space:]]*$//')
+
+if [[ -z $TEXT ]]; then
+  notify-send -u low "OCR Capture" "No text detected in selected region" 2>/dev/null || true
+  exit 1
+fi
+
+printf '%s' "$TEXT" | wl-copy
+PREVIEW=$(printf '%s' "$TEXT" | tr '\n' ' ' | cut -c1-80)
+notify-send -u low "Text copied (OCR)" "$PREVIEW" 2>/dev/null || true

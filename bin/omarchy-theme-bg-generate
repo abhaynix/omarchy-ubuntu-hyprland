@@ -1,0 +1,41 @@
+#!/bin/bash
+
+# Generate a wallpaper matching the theme's colors and Omarchy mark
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+theme="${1:?Usage: omarchy-theme-bg-generate <theme-dir>}"
+
+color_cmd="$OMARCHY_PATH/bin/omarchy-theme-color"
+[[ -x $color_cmd ]] || color_cmd="$(command -v omarchy-theme-color)"
+
+background=$("$color_cmd" --file "$theme/colors.toml" background 2>/dev/null)
+accent=$("$color_cmd" --file "$theme/colors.toml" accent 2>/dev/null)
+
+if [[ -z $background || -z $accent ]]; then
+  echo "omarchy-theme-bg-generate: $theme/colors.toml missing background or accent" >&2
+  exit 1
+fi
+
+mkdir -p "$theme/backgrounds"
+out="$theme/backgrounds/omarchy.png"
+
+magick_bin=""
+if command -v magick >/dev/null 2>&1; then
+  magick_bin="magick"
+elif command -v convert >/dev/null 2>&1; then
+  magick_bin="convert"
+fi
+
+if [[ -n $magick_bin ]]; then
+  if fc-list : family 2>/dev/null | grep -qi '^omarchy$'; then
+    "$magick_bin" -size 1920x1080 "xc:$background" \
+      -font omarchy -pointsize 240 -fill "$accent" -gravity center -annotate +0+0 $'\ue900' \
+      "$out"
+  else
+    "$magick_bin" -size 1920x1080 "xc:$background" "$out"
+  fi
+elif [[ -f $theme/preview.png ]]; then
+  cp "$theme/preview.png" "$out"
+fi

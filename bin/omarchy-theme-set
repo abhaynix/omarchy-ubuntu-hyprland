@@ -1,0 +1,159 @@
+#!/bin/bash
+
+# Apply an Omarchy theme across Hyprland, Waybar, Mako, Rofi, Ghostty, SwayOSD, Hyprlock, btop, and GTK
+
+set -euo pipefail
+
+if [[ -z ${1:-} ]]; then
+  echo "Usage: omarchy-theme-set <theme-name>" >&2
+  exit 1
+fi
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CURRENT_THEME_PATH="$STATE_DIR/current/theme"
+CURRENT_THEME_NAME_PATH="$STATE_DIR/current/theme.name"
+NEXT_THEME_PATH="$STATE_DIR/current/next-theme"
+CURRENT_BACKGROUND_LINK="$STATE_DIR/current/background"
+THEME_BACKGROUND_STATE_PATH="$STATE_DIR/theme-backgrounds"
+THEME_SET_LOCK="${XDG_RUNTIME_DIR:-/tmp}/omarchy-theme-set.lock"
+USER_THEMES_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
+
+THEME_NAME="$1"
+if [[ ! -d $OMARCHY_THEMES_PATH/$THEME_NAME && ! -d $USER_THEMES_PATH/$THEME_NAME ]]; then
+  THEME_NAME=$(echo "$THEME_NAME" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
+fi
+
+if [[ -z $THEME_NAME || $THEME_NAME == .* || $THEME_NAME == */* ]]; then
+  echo "Invalid theme name: $1" >&2
+  exit 1
+fi
+
+if [[ ! -d $OMARCHY_THEMES_PATH/$THEME_NAME && ! -d $USER_THEMES_PATH/$THEME_NAME ]]; then
+  echo "Theme '$THEME_NAME' does not exist" >&2
+  exit 1
+fi
+
+mkdir -p "$STATE_DIR/current" "$THEME_BACKGROUND_STATE_PATH"
+exec 9>"$THEME_SET_LOCK"
+flock 9
+
+PREVIOUS_THEME_NAME=$(cat "$CURRENT_THEME_NAME_PATH" 2>/dev/null || true)
+if [[ -n $PREVIOUS_THEME_NAME && -L $CURRENT_BACKGROUND_LINK ]]; then
+  prev_bg=$(readlink -f "$CURRENT_BACKGROUND_LINK" 2>/dev/null || true)
+  if [[ -f $prev_bg ]]; then
+    printf '%s\n' "$prev_bg" >"$THEME_BACKGROUND_STATE_PATH/$PREVIOUS_THEME_NAME"
+  fi
+fi
+
+rm -rf "$NEXT_THEME_PATH"
+mkdir -p "$NEXT_THEME_PATH"
+
+if [[ -d $OMARCHY_THEMES_PATH/$THEME_NAME ]]; then
+  cp -r "$OMARCHY_THEMES_PATH/$THEME_NAME/." "$NEXT_THEME_PATH/"
+fi
+if [[ -d $USER_THEMES_PATH/$THEME_NAME ]]; then
+  cp -r "$USER_THEMES_PATH/$THEME_NAME/." "$NEXT_THEME_PATH/"
+fi
+
+# Render templates into next-theme
+"$OMARCHY_PATH/bin/omarchy-theme-set-templates" "$NEXT_THEME_PATH"
+
+# Ensure theme has at least one background image
+user_bg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$THEME_NAME"
+search_dirs=()
+[[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
+[[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+
+if (( ${#search_dirs[@]} == 0 )) || [[ -z $(find -L "${search_dirs[@]}" -maxdepth 1 -type f \
+  \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.webp' -o -iname '*.bmp' \
+     -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+  -print -quit 2>/dev/null || true) ]]; then
+  "$OMARCHY_PATH/bin/omarchy-theme-bg-generate" "$NEXT_THEME_PATH" || true
+fi
+
+# Pick background image or video
+search_dirs=()
+[[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
+[[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+
+backgrounds=()
+if (( ${#search_dirs[@]} > 0 )); then
+  mapfile -d '' -t backgrounds < <(
+    find -L "${search_dirs[@]}" -maxdepth 1 -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.webp' -o -iname '*.bmp' \
+         -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+      -print0 2>/dev/null | sort -z
+  )
+fi
+
+chosen_bg=""
+if (( ${#backgrounds[@]} > 0 )); then
+  if [[ -f $THEME_BACKGROUND_STATE_PATH/$THEME_NAME ]]; then
+    remembered=$(<"$THEME_BACKGROUND_STATE_PATH/$THEME_NAME")
+    remembered="${remembered/$CURRENT_THEME_PATH/$NEXT_THEME_PATH}"
+    [[ -f $remembered ]] && chosen_bg="$remembered"
+  fi
+  if [[ -z $chosen_bg ]]; then
+    chosen_bg="${backgrounds[0]}"
+  fi
+  chosen_bg="${chosen_bg/$NEXT_THEME_PATH/$CURRENT_THEME_PATH}"
+fi
+
+# Atomic swap
+rm -rf "$CURRENT_THEME_PATH"
+mv "$NEXT_THEME_PATH" "$CURRENT_THEME_PATH"
+printf '%s\n' "$THEME_NAME" >"$CURRENT_THEME_NAME_PATH"
+
+if [[ -n $chosen_bg && -f $chosen_bg ]]; then
+  ln -nsf "$chosen_bg" "$CURRENT_BACKGROUND_LINK"
+fi
+
+# Point btop's "current" theme at the active theme
+if [[ -f $CURRENT_THEME_PATH/btop.theme ]]; then
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/btop/themes"
+  ln -nsf "$CURRENT_THEME_PATH/btop.theme" "${XDG_CONFIG_HOME:-$HOME/.config}/btop/themes/current.theme"
+fi
+
+flock -u 9
+
+if [[ -x $OMARCHY_PATH/bin/omarchy-theme-set-icons ]]; then
+  if [[ ${OMARCHY_THEME_HEADLESS:-} == "1" ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-set-icons" >/dev/null 2>&1 || true
+  else
+    "$OMARCHY_PATH/bin/omarchy-theme-set-icons" >/dev/null 2>&1 &
+  fi
+fi
+
+if [[ ${OMARCHY_THEME_HEADLESS:-} == "1" ]]; then
+  exit 0
+fi
+
+# Reload live desktop components
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+  hyprctl reload >/dev/null 2>&1 || true
+fi
+
+if [[ -n $chosen_bg ]]; then
+  "$OMARCHY_PATH/bin/omarchy-theme-bg-apply" "$chosen_bg" || true
+fi
+
+if pgrep -x mako >/dev/null 2>&1 && command -v makoctl >/dev/null 2>&1; then
+  makoctl reload >/dev/null 2>&1 || true
+fi
+
+if pgrep -x waybar >/dev/null 2>&1; then
+  pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true
+fi
+
+pkill -SIGUSR2 -x ghostty >/dev/null 2>&1 || true
+pkill -SIGUSR2 -x btop >/dev/null 2>&1 || true
+
+"$OMARCHY_PATH/bin/omarchy-theme-set-gnome" >/dev/null 2>&1 || true
+
+# Optional user theme-set hook
+hook_file="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set"
+if [[ -x $hook_file ]]; then
+  "$hook_file" "$THEME_NAME" >/dev/null 2>&1 || true
+fi

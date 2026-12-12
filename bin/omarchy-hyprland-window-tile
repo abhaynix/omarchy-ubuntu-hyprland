@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# Tile a floating window (active window if no address is provided).
+set -euo pipefail
+
+if [[ -n ${1:-} ]]; then
+  hyprctl dispatch settiled "address:$1" >/dev/null
+else
+  hyprctl dispatch settiled active >/dev/null 2>&1 || hyprctl dispatch togglefloating >/dev/null
+fi

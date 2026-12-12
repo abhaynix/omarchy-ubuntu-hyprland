@@ -1,0 +1,33 @@
+#!/bin/bash
+
+# Enable, disable, or toggle background intro videos
+
+set -euo pipefail
+
+TOGGLE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/background-intros-off"
+
+case "${1:-}" in
+  enable)
+    rm -f "$TOGGLE"
+    notify-send -u low "Omarchy" "Background intros enabled" 2>/dev/null || true
+    ;;
+  disable)
+    mkdir -p "$(dirname "$TOGGLE")"
+    touch "$TOGGLE"
+    notify-send -u low "Omarchy" "Background intros disabled" 2>/dev/null || true
+    ;;
+  toggle)
+    if [[ -f $TOGGLE ]]; then
+      "$0" enable
+    else
+      "$0" disable
+    fi
+    ;;
+  status)
+    [[ ! -f $TOGGLE ]]
+    ;;
+  *)
+    echo "Usage: omarchy-theme-bg-intro <enable|disable|toggle|status>" >&2
+    exit 1
+    ;;
+esac

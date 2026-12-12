@@ -1,0 +1,24 @@
+#!/bin/bash
+
+# List available themes (supports --folders)
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+USER_THEMES_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
+
+themes=$({
+  if [[ -d $USER_THEMES_PATH ]]; then
+    find "$USER_THEMES_PATH" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -printf '%f\n' 2>/dev/null
+  fi
+  if [[ -d $OMARCHY_THEMES_PATH ]]; then
+    find "$OMARCHY_THEMES_PATH" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -printf '%f\n' 2>/dev/null
+  fi
+} | sort -u)
+
+if [[ ${1:-} == "--folders" ]]; then
+  printf '%s\n' "$themes"
+else
+  sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$themes"
+fi

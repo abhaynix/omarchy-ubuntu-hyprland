@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Toggle opacity on the currently active window (Hyprland 0.53.3)
+
+set -euo pipefail
+
+addr=$(hyprctl activewindow -j | jq -r '.address // empty')
+[[ -n $addr ]] || exit 0
+
+window="address:$addr"
+hyprctl dispatch setprop "$window" opaque toggle >/dev/null

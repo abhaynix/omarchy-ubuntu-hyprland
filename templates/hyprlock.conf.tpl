@@ -1,0 +1,5 @@
+$color_bg = rgb({{ background_strip }})
+$color_fg = rgb({{ foreground_strip }})
+$color_accent = rgb({{ accent_strip }})
+$color_border = rgb({{ gradient_start_strip hyprland_active_border accent }})
+$color_fail = rgb({{ red_strip }})

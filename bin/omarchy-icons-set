@@ -1,0 +1,36 @@
+#!/bin/bash
+
+# Apply an icon set (e.g. Papercraft, Arcade, Original)
+
+set -euo pipefail
+
+if [[ -z ${1:-} ]]; then
+  echo "Usage: omarchy-icons-set <icon-set-name>" >&2
+  exit 1
+fi
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+CURRENT="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current"
+USER_ICONS_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/icons"
+
+SET_NAME=$(tr '[:upper:]' '[:lower:]' <<<"$1" | tr ' ' '-')
+
+if ! (LC_ALL=C; [[ $SET_NAME =~ ^[a-z0-9_][a-z0-9._+-]*$ ]]); then
+  echo "Error: '$1' is not an icon set name." >&2
+  exit 1
+fi
+
+if [[ $SET_NAME != "original" && ! -d $USER_ICONS_PATH/$SET_NAME && ! -d $OMARCHY_PATH/icons/$SET_NAME ]]; then
+  echo "Icon set '$SET_NAME' does not exist" >&2
+  exit 1
+fi
+
+mkdir -p "$CURRENT"
+exec 7>"$CURRENT/.icons.lock"
+flock 7
+next=$(mktemp "$CURRENT/.icons.name.XXXXXX")
+printf '%s\n' "$SET_NAME" >"$next"
+mv -f "$next" "$CURRENT/icons.name"
+exec 7>&-
+
+exec "$OMARCHY_PATH/bin/omarchy-theme-set-icons"

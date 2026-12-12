@@ -1,0 +1,9 @@
+#!/bin/bash
+
+# Launch About System window with fastfetch inside Ghostty
+
+if command -v fastfetch >/dev/null 2>&1; then
+  exec ghostty --class=org.omarchy.about --title=About -e sh -c 'fastfetch; printf "\nPress Enter or q to close..."; read -rsn1'
+else
+  exec ghostty --class=org.omarchy.about --title=About -e sh -c 'uname -a; lsb_release -a 2>/dev/null; printf "\nPress any key to close..."; read -rsn1'
+fi

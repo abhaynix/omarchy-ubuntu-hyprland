@@ -1,0 +1,41 @@
+#!/bin/bash
+
+# Show or set window corners: theme, sharp, or rounded
+set -euo pipefail
+
+TOGGLES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr"
+
+if (( $# == 0 )); then
+  if [[ -f $TOGGLES_DIR/corners-sharp.conf ]]; then
+    echo "sharp"
+  elif [[ -f $TOGGLES_DIR/corners-rounded.conf ]]; then
+    echo "rounded"
+  else
+    echo "theme"
+  fi
+  exit 0
+fi
+
+case "$1" in
+  theme)
+    omarchy-hyprland-toggle corners-sharp off >/dev/null
+    omarchy-hyprland-toggle corners-rounded off >/dev/null
+    LABEL="Corners: Follow Theme"
+    ;;
+  sharp)
+    omarchy-hyprland-toggle corners-rounded off >/dev/null
+    omarchy-hyprland-toggle corners-sharp on >/dev/null
+    LABEL="Corners: Sharp"
+    ;;
+  rounded)
+    omarchy-hyprland-toggle corners-sharp off >/dev/null
+    omarchy-hyprland-toggle corners-rounded on >/dev/null
+    LABEL="Corners: Rounded"
+    ;;
+  *)
+    echo "Usage: omarchy-hyprland-corners [theme|sharp|rounded]" >&2
+    exit 1
+    ;;
+esac
+
+command -v notify-send >/dev/null 2>&1 && notify-send -a "Omarchy" "$LABEL" || true

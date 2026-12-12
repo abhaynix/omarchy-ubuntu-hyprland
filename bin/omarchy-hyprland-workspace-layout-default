@@ -1,0 +1,51 @@
+#!/bin/bash
+
+# Get or set the default workspace layout (dwindle, scrolling, or floating)
+set -euo pipefail
+
+MODES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layouts"
+DEFAULT_FILE="$MODES_DIR/default.conf"
+ACTIVE_FILE="$MODES_DIR/active.conf"
+
+rebuild_active() {
+  local f
+  mkdir -p "$MODES_DIR"
+  : > "$ACTIVE_FILE"
+  shopt -s nullglob
+  for f in "$MODES_DIR"/*.conf; do
+    [[ $(basename "$f") == "active.conf" ]] && continue
+    cat "$f" >> "$ACTIVE_FILE"
+    printf '\n' >> "$ACTIVE_FILE"
+  done
+}
+
+if (( $# == 0 )); then
+  if [[ -r $DEFAULT_FILE ]]; then
+    mode=$(sed -n 's/^# default=\([a-z]*\)$/\1/p' "$DEFAULT_FILE" | head -n1)
+    echo "${mode:-dwindle}"
+  else
+    echo "dwindle"
+  fi
+  exit 0
+fi
+
+NEW_DEFAULT="$1"
+if [[ ! $NEW_DEFAULT =~ ^(dwindle|floating|scrolling)$ ]]; then
+  echo "Usage: omarchy-hyprland-workspace-layout-default [dwindle|floating|scrolling]" >&2
+  exit 1
+fi
+
+mkdir -p "$MODES_DIR"
+{
+  printf '# default=%s\n' "$NEW_DEFAULT"
+  if [[ $NEW_DEFAULT != "floating" ]]; then
+    printf 'general {\n    layout = %s\n}\n' "$NEW_DEFAULT"
+  fi
+} > "$DEFAULT_FILE"
+
+rebuild_active
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+  if [[ $NEW_DEFAULT != "floating" ]]; then
+    hyprctl keyword general:layout "$NEW_DEFAULT" >/dev/null 2>&1 || true
+  fi
+fi

@@ -1,0 +1,45 @@
+@import "../../.local/state/omarchy/current/theme/swayosd.css";
+
+window#osd {
+  border-radius: 0px;
+  border: 2px solid @border-color;
+  background-color: @background-color;
+}
+
+window#osd #container {
+  margin: 14px 18px;
+}
+
+window#osd image,
+window#osd label {
+  color: @label;
+}
+
+window#osd progressbar:disabled,
+window#osd image:disabled {
+  opacity: 0.5;
+}
+
+window#osd progressbar,
+window#osd segmentedprogress {
+  min-height: 6px;
+  border-radius: 0px;
+  background: transparent;
+  border: none;
+}
+
+window#osd trough,
+window#osd segment {
+  min-height: inherit;
+  border-radius: 0px;
+  border: none;
+  background: alpha(@label, 0.2);
+}
+
+window#osd progress,
+window#osd segment.active {
+  min-height: inherit;
+  border-radius: 0px;
+  border: none;
+  background: @progress;
+}

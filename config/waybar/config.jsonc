@@ -1,0 +1,177 @@
+{
+  "reload_style_on_change": true,
+  "layer": "top",
+  "position": "top",
+  "spacing": 0,
+  "height": 26,
+  "modules-left": [
+    "custom/omarchy",
+    "hyprland/workspaces"
+  ],
+  "modules-center": [
+    "clock",
+    "custom/weather",
+    "custom/screenrecording",
+    "custom/voxtype",
+    "custom/dnd",
+    "custom/notifications"
+  ],
+  "modules-right": [
+    "custom/agents",
+    "tray",
+    "bluetooth",
+    "network",
+    "pulseaudio",
+    "power-profiles-daemon",
+    "battery",
+    "custom/power"
+  ],
+  "custom/omarchy": {
+    "format": "\ue900",
+    "tooltip": true,
+    "tooltip-format": "Omarchy Menu (Super + Space)\nRight-click: Terminal\nMiddle-click: Reorder Bar",
+    "on-click": "omarchy-menu",
+    "on-click-right": "omarchy-launch-terminal",
+    "on-click-middle": "omarchy-bar-reorder"
+  },
+  "hyprland/workspaces": {
+    "on-click": "activate",
+    "format": "{icon}",
+    "format-icons": {
+      "default": "",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5",
+      "6": "6",
+      "7": "7",
+      "8": "8",
+      "9": "9",
+      "10": "0",
+      "active": "󱓻"
+    },
+    "persistent-workspaces": {
+      "*": 5
+    }
+  },
+  "clock": {
+    "format": "{:%A %H:%M}",
+    "format-alt": "{:%d %B W%V %Y}",
+    "tooltip-format": "<tt><small>{calendar}</small></tt>",
+    "on-click": "omarchy-popup-calendar",
+    "on-click-middle": "omarchy-popup-elsewhen"
+  },
+  "custom/weather": {
+    "exec": "omarchy-popup-weather --json",
+    "return-type": "json",
+    "interval": 900,
+    "on-click": "omarchy-popup-weather",
+    "on-click-right": "omarchy-popup-weather --refresh"
+  },
+  "custom/dnd": {
+    "exec": "omarchy-dnd-status",
+    "return-type": "json",
+    "interval": 5,
+    "signal": 8,
+    "on-click": "omarchy-toggle-dnd"
+  },
+  "custom/screenrecording": {
+    "exec": "omarchy-screenrecord-status",
+    "return-type": "json",
+    "signal": 9,
+    "on-click": "omarchy-capture-screenrecording --stop-recording"
+  },
+  "custom/voxtype": {
+    "exec": "omarchy-voxtype-status",
+    "return-type": "json",
+    "signal": 10,
+    "on-click": "omarchy-dictation toggle"
+  },
+  "custom/notifications": {
+    "exec": "omarchy-notify-daemon --status",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 11,
+    "on-click": "omarchy-notify-history",
+    "on-click-right": "omarchy-toggle-dnd"
+  },
+  "custom/agents": {
+    "exec": "omarchy-popup-agents --json",
+    "return-type": "json",
+    "interval": 30,
+    "on-click": "omarchy-popup-agents"
+  },
+  "tray": {
+    "icon-size": 14,
+    "spacing": 10
+  },
+  "bluetooth": {
+    "format": "󰂯",
+    "format-disabled": "󰂲",
+    "format-connected": "󰂱",
+    "tooltip-format": "Bluetooth: {controller_alias}\n{num_connections} connected",
+    "tooltip-format-connected": "{device_enumerate}",
+    "tooltip-format-enumerate-connected": "{device_alias}\t{device_address}",
+    "on-click": "blueman-manager"
+  },
+  "network": {
+    "format-icons": ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"],
+    "format": "{icon}",
+    "format-wifi": "{icon}",
+    "format-ethernet": "󰀂",
+    "format-disconnected": "󰤮",
+    "tooltip-format-wifi": "{essid} ({frequency} GHz)\nSignal: {signalStrength}%\nIP: {ipaddr}",
+    "tooltip-format-ethernet": "{ifname}: {ipaddr}",
+    "tooltip-format-disconnected": "Disconnected",
+    "interval": 5,
+    "on-click": "nm-connection-editor"
+  },
+  "pulseaudio": {
+    "format": "{icon}",
+    "format-muted": "󰝟",
+    "format-icons": {
+      "headphone": "",
+      "default": ["", "", ""]
+    },
+    "scroll-step": 5,
+    "tooltip-format": "Volume: {volume}%",
+    "on-click": "pavucontrol",
+    "on-click-right": "omarchy-audio-output-volume mute-toggle"
+  },
+  "power-profiles-daemon": {
+    "format": "{icon}",
+    "tooltip-format": "Power profile: {profile}",
+    "tooltip": true,
+    "format-icons": {
+      "default": "",
+      "performance": "",
+      "balanced": "",
+      "power-saver": ""
+    }
+  },
+  "battery": {
+    "format": "{capacity}% {icon}",
+    "format-discharging": "{icon}",
+    "format-charging": "{icon}",
+    "format-plugged": "",
+    "format-icons": {
+      "charging": ["󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"],
+      "default": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
+    },
+    "format-full": "󰂅",
+    "tooltip-format-discharging": "{power:>1.0f}W↓ {capacity}% ({time})",
+    "tooltip-format-charging": "{power:>1.0f}W↑ {capacity}% ({time})",
+    "interval": 10,
+    "states": {
+      "warning": 20,
+      "critical": 10
+    }
+  },
+  "custom/power": {
+    "format": "",
+    "tooltip": true,
+    "tooltip-format": "System Menu (Super + Esc)",
+    "on-click": "omarchy-menu system"
+  }
+}

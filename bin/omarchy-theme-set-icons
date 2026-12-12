@@ -1,0 +1,126 @@
+#!/bin/bash
+
+# Draw the current icon set in the current theme's colors (Papercraft / Arcade / Original)
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CURRENT="$STATE_DIR/current"
+THEME="$CURRENT/theme"
+ICONS="$CURRENT/icons"
+MODEL_FALLBACKS="$STATE_DIR/agent-local/icons"
+LINKS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+
+shopt -s nullglob
+
+mkdir -p "$CURRENT"
+exec 7>"$CURRENT/.icons.lock"
+flock 7
+
+if [[ -x $OMARCHY_PATH/bin/omarchy-icons-current ]]; then
+  SET=$("$OMARCHY_PATH/bin/omarchy-icons-current" --id)
+else
+  SET=$(omarchy-icons-current --id)
+fi
+
+BUILT_IN_SET="$OMARCHY_PATH/icons/$SET"
+USER_SET="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/icons/$SET"
+
+scratch=$(mktemp -d "$CURRENT/.icons.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/set" "$scratch/out"
+
+run_batched() {
+  local -a cmd=()
+  while (( $# )) && [[ $1 != "--" ]]; do
+    cmd+=("$1")
+    shift
+  done
+  (( $# )) && shift
+  (( $# > 0 )) || return 0
+  printf '%s\0' "$@" | xargs -0 -r "${cmd[@]}" --
+}
+
+declare -A selected=()
+for dir in "$BUILT_IN_SET" "$USER_SET"; do
+  [[ -d $dir ]] || continue
+  for icon in "$dir"/*.svg "$dir"/*.svg.tpl; do
+    [[ -f $icon ]] || continue
+    [[ -L $icon && -e $dir/.git ]] && continue
+    name=${icon##*/}
+    name=${name%.tpl}
+    selected[$name]=$icon
+  done
+done
+
+if (( ${#selected[@]} > 0 )); then
+  run_batched cp -t "$scratch/set" -- "${selected[@]}" || exit 1
+fi
+
+static_svgs=("$scratch/set"/*.svg)
+if (( ${#static_svgs[@]} > 0 )); then
+  run_batched mv -t "$scratch/out" -- "${static_svgs[@]}" || exit 1
+fi
+
+if [[ -f $THEME/colors.toml ]]; then
+  if [[ -x $OMARCHY_PATH/bin/omarchy-theme-set-templates ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-set-templates" --icons "$THEME" "$scratch/out" "$scratch/set"
+  else
+    omarchy-theme-set-templates --icons "$THEME" "$scratch/out" "$scratch/set"
+  fi
+fi
+
+mkdir -p "$ICONS" "$LINKS"
+declare -A drawn=()
+rendered_svgs=("$scratch/out"/*.svg)
+missing_links=()
+if (( ${#rendered_svgs[@]} > 0 )); then
+  run_batched mv -f -t "$ICONS" -- "${rendered_svgs[@]}" || exit 1
+fi
+
+for icon in "${rendered_svgs[@]}"; do
+  name=${icon##*/}
+  drawn[$name]=1
+  if [[ ! -e $LINKS/$name ]] ||
+    [[ -L $LINKS/$name && $(readlink "$LINKS/$name") == "$MODEL_FALLBACKS/$name" ]]; then
+    missing_links+=("$ICONS/$name")
+  fi
+done
+
+links_changed=0
+if (( ${#missing_links[@]} > 0 )); then
+  run_batched ln -sfn -t "$LINKS" -- "${missing_links[@]}"
+  links_changed=1
+fi
+
+for icon in "$ICONS"/*.svg; do
+  name=${icon##*/}
+  link="$LINKS/$name"
+  [[ -z ${drawn[$name]:-} ]] || continue
+  rm -f "$icon"
+  if [[ -L $link && $(readlink "$link") == "$icon" ]]; then
+    if [[ -f $MODEL_FALLBACKS/$name ]]; then
+      ln -sfn "$MODEL_FALLBACKS/$name" "$link"
+    else
+      rm -f "$link"
+    fi
+    links_changed=1
+  fi
+done
+
+if (( links_changed )) && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
+draw_rev=$(date +%s%N 2>/dev/null || date +%s)
+links_rev=0
+if [[ -r $CURRENT/icons.revision ]]; then
+  IFS=$'\t ' read -r _ prev_links_rev _ <"$CURRENT/icons.revision" || true
+  [[ $prev_links_rev =~ ^[0-9]+$ ]] && links_rev=$prev_links_rev
+fi
+if (( links_changed )); then
+  links_rev=$draw_rev
+fi
+
+printf '%s\t%s\n' "$draw_rev" "$links_rev" >"$CURRENT/icons.revision"

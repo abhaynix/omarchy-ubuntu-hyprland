@@ -1,0 +1,48 @@
+#!/bin/bash
+
+# Emoji & Nerd symbol picker via Rofi + wl-copy
+
+set -euo pipefail
+
+entries=$(cat <<'EOF'
+😀 Grinning Face
+😂 Tears of Joy
+😊 Smiling Eyes
+😍 Heart Eyes
+🤔 Thinking
+😎 Sunglasses
+🥳 Party
+🙏 Folded Hands
+👍 Thumbs Up
+👎 Thumbs Down
+👏 Clapping
+🔥 Fire
+✨ Sparkles
+🚀 Rocket
+🎉 Party Popper
+❤️ Red Heart
+💯 100
+✅ Check Mark
+❌ Cross Mark
+⚠️ Warning
+🐛 Bug
+🔧 Wrench
+📦 Package
+🔒 Lock
+🔑 Key
+📝 Memo
+📁 Folder
+💻 Laptop
+🖥️ Desktop
+☕ Coffee
+🌙 Crescent Moon
+☀️ Sun
+EOF
+)
+
+chosen=$(printf '%s\n' "$entries" | rofi -dmenu -i -p "Emoji") || exit 0
+[[ -n $chosen ]] || exit 0
+
+glyph="${chosen%% *}"
+printf '%s' "$glyph" | wl-copy
+notify-send -u low "Copied" "$glyph copied to clipboard" 2>/dev/null || true

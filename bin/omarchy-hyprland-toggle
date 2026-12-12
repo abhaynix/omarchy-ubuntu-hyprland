@@ -1,0 +1,66 @@
+#!/bin/bash
+
+# Toggle Hyprland config flags cleanly into ~/.local/state/omarchy/toggles/hypr/active.conf
+
+set -euo pipefail
+
+if (( $# < 1 )); then
+  echo "Usage: omarchy-hyprland-toggle <flag-name> [on|off|toggle]" >&2
+  exit 1
+fi
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+TOGGLES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr"
+FLAG_NAME="$1"
+ACTION="${2:-toggle}"
+FLAG_FILE="$TOGGLES_DIR/$FLAG_NAME.conf"
+FLAG_SOURCE="$OMARCHY_PATH/toggles/$FLAG_NAME.conf"
+ACTIVE_FILE="$TOGGLES_DIR/active.conf"
+
+mkdir -p "$TOGGLES_DIR"
+
+rebuild_active() {
+  local f
+  shopt -s nullglob
+  : > "$ACTIVE_FILE"
+  for f in "$TOGGLES_DIR"/*.conf; do
+    [[ $(basename "$f") == "active.conf" ]] && continue
+    cat "$f" >> "$ACTIVE_FILE"
+    printf '\n' >> "$ACTIVE_FILE"
+  done
+}
+
+case "$ACTION" in
+  on)
+    [[ -f $FLAG_SOURCE ]] || { echo "Flag not found: $FLAG_NAME" >&2; exit 1; }
+    cp "$FLAG_SOURCE" "$FLAG_FILE"
+    echo "on"
+    ;;
+  off)
+    rm -f "$FLAG_FILE"
+    echo "off"
+    ;;
+  toggle)
+    if [[ -f $FLAG_FILE ]]; then
+      rm -f "$FLAG_FILE"
+      echo "off"
+    else
+      [[ -f $FLAG_SOURCE ]] || { echo "Flag not found: $FLAG_NAME" >&2; exit 1; }
+      cp "$FLAG_SOURCE" "$FLAG_FILE"
+      echo "on"
+    fi
+    ;;
+  status)
+    if [[ -f $FLAG_FILE ]]; then echo "on"; else echo "off"; fi
+    exit 0
+    ;;
+  *)
+    echo "Usage: omarchy-hyprland-toggle <flag-name> [on|off|toggle|status]" >&2
+    exit 1
+    ;;
+esac
+
+rebuild_active
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1; then
+  hyprctl reload >/dev/null 2>&1 || true
+fi

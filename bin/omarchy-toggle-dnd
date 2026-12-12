@@ -1,0 +1,21 @@
+#!/bin/bash
+
+# Toggle Do Not Disturb mode (omarchy-notify-daemon state + makoctl) and refresh Waybar
+
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+STATE_DND="$STATE_DIR/dnd"
+mkdir -p "$STATE_DIR"
+
+if [[ -f "$STATE_DND" ]]; then
+  rm -f "$STATE_DND"
+else
+  touch "$STATE_DND"
+fi
+
+if command -v makoctl >/dev/null 2>&1; then
+  makoctl mode -t do-not-disturb >/dev/null 2>&1 || true
+fi
+
+pkill -RTMIN+8 -x waybar >/dev/null 2>&1 || true

@@ -1,0 +1,420 @@
+#!/bin/bash
+
+# Start, stop, or query screen recording on Ubuntu Hyprland (wf-recorder / gpu-screen-recorder)
+# Usage: omarchy-capture-screenrecording [--fullscreen|--window|--region] [--with-desktop-audio] [--with-microphone-audio] [--with-webcam] [--webcam-device=<dev>] [--webcam-size=<small|medium|large>] [--stop-recording] [--status] [--status-json]
+
+DESKTOP_AUDIO="false"
+MICROPHONE_AUDIO="false"
+WEBCAM="false"
+WEBCAM_DEVICE=""
+WEBCAM_SIZE="medium"
+MODE="region"
+STOP_RECORDING="false"
+STATUS="false"
+STATUS_JSON="false"
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy}"
+RECORDING_FILE="$RUNTIME_DIR/omarchy-screenrecord-filename"
+REGION_FILE="$RUNTIME_DIR/omarchy-screenrecord-region"
+REC_PID_FILE="$RUNTIME_DIR/omarchy-screenrecord-pid"
+PA_MODULES_FILE="$RUNTIME_DIR/omarchy-screenrecord-pa-modules"
+STARTING_FILE="$RUNTIME_DIR/omarchy-screenrecord-starting"
+CANCEL_FILE="$RUNTIME_DIR/omarchy-screenrecord-cancel"
+READY_TIMEOUT_TICKS=75
+LOG_FILE=$([[ ${OMARCHY_SCREENRECORD_DEBUG:-false} == "true" ]] && echo "$RUNTIME_DIR/omarchy-screenrecord.log" || echo "/dev/null")
+
+for arg in "$@"; do
+  case "$arg" in
+    --with-desktop-audio) DESKTOP_AUDIO="true" ;;
+    --with-microphone-audio) MICROPHONE_AUDIO="true" ;;
+    --with-webcam) WEBCAM="true" ;;
+    --webcam-device=*) WEBCAM_DEVICE="${arg#*=}" ;;
+    --webcam-size=*) WEBCAM_SIZE="${arg#*=}" ;;
+    --fullscreen) MODE="fullscreen" ;;
+    --window) MODE="window" ;;
+    --region) MODE="region" ;;
+    --stop-recording) STOP_RECORDING="true" ;;
+    --status) STATUS="true" ;;
+    --status-json) STATUS="true"; STATUS_JSON="true" ;;
+  esac
+done
+
+case "$WEBCAM_SIZE" in
+  small | medium | large) ;;
+  *)
+    echo "Invalid webcam size: $WEBCAM_SIZE (expected small, medium, or large)" >&2
+    exit 1
+    ;;
+esac
+
+if [[ $STATUS != "true" ]]; then
+  [[ -f ~/.config/user-dirs.dirs ]] && source ~/.config/user-dirs.dirs
+  OUTPUT_DIR="${OMARCHY_SCREENRECORD_DIR:-${XDG_VIDEOS_DIR:-$HOME/Videos}/Screencasts}"
+  mkdir -p "$OUTPUT_DIR"
+fi
+
+refresh_waybar_indicator() {
+  pkill -RTMIN+9 waybar 2>/dev/null || true
+}
+
+cleanup_webcam() {
+  pkill -f "WebcamOverlay" 2>/dev/null || true
+  rm -f "$REGION_FILE"
+}
+
+wf_audio_cleanup() {
+  [[ -f $PA_MODULES_FILE ]] || return 0
+  local mods=() m
+  mapfile -t mods <"$PA_MODULES_FILE"
+  rm -f "$PA_MODULES_FILE"
+  # Unload in reverse order (loopbacks before null sink)
+  for ((i = ${#mods[@]} - 1; i >= 0; i--)); do
+    m=${mods[i]}
+    [[ -n $m ]] && pactl unload-module "$m" 2>/dev/null || true
+  done
+}
+
+wf_audio_device() {
+  local sink="" source="" m
+  [[ $DESKTOP_AUDIO == "true" ]] && sink=$(pactl get-default-sink 2>/dev/null || true)
+  [[ $MICROPHONE_AUDIO == "true" ]] && source=$(pactl get-default-source 2>/dev/null || true)
+  [[ $source == "@DEFAULT_SOURCE@" ]] && source=""
+
+  if [[ -n $sink && -n $source ]]; then
+    if m=$(pactl load-module module-null-sink sink_name=omarchy_screenrec sink_properties=device.description=omarchy_screenrec 2>/dev/null); then
+      echo "$m" >"$PA_MODULES_FILE"
+      if m=$(pactl load-module module-loopback source="${sink}.monitor" sink=omarchy_screenrec latency_msec=20 2>/dev/null); then
+        echo "$m" >>"$PA_MODULES_FILE"
+      else
+        sink=""
+      fi
+      if m=$(pactl load-module module-loopback source="$source" sink=omarchy_screenrec latency_msec=20 2>/dev/null); then
+        echo "$m" >>"$PA_MODULES_FILE"
+      else
+        source=""
+      fi
+      if [[ -n $sink && -n $source ]]; then
+        echo "omarchy_screenrec.monitor"
+        return
+      fi
+      wf_audio_cleanup
+    else
+      source=""
+    fi
+  fi
+
+  [[ $DESKTOP_AUDIO == "true" && -z $sink ]] && notify-send -u normal "Screen Recording" "Desktop audio sink unavailable; recording without it" 2>/dev/null || true
+  [[ $MICROPHONE_AUDIO == "true" && -z $source ]] && notify-send -u normal "Screen Recording" "Microphone source unavailable; recording without it" 2>/dev/null || true
+
+  if [[ -n $sink ]]; then
+    echo "${sink}.monitor"
+  elif [[ -n $source ]]; then
+    echo "$source"
+  fi
+}
+
+select_target() {
+  if [[ $MODE == "fullscreen" ]]; then
+    local mon
+    mon=$(hyprctl monitors -j 2>/dev/null | jq -r 'first(.[] | select(.focused == true)) | .name // empty')
+    if [[ -n $mon ]]; then
+      echo "monitor:$mon"
+      return 0
+    fi
+    return 1
+  elif [[ $MODE == "window" ]]; then
+    local geom
+    geom=$(hyprctl activewindow -j 2>/dev/null | jq -r '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"')
+    if [[ $geom =~ ^(-?[0-9]+),(-?[0-9]+)[[:space:]]([0-9]+)x([0-9]+)$ ]]; then
+      echo "region:${BASH_REMATCH[3]}x${BASH_REMATCH[4]}+${BASH_REMATCH[1]}+${BASH_REMATCH[2]}"
+      return 0
+    fi
+    return 1
+  else
+    local freeze_pid="" geom=""
+    if command -v hyprpicker >/dev/null 2>&1; then
+      hyprpicker -r -z >/dev/null 2>&1 &
+      freeze_pid=$!
+      sleep 0.1
+    fi
+    geom=$(slurp 2>/dev/null || true)
+    [[ -n $freeze_pid ]] && kill "$freeze_pid" 2>/dev/null || true
+    [[ $geom =~ ^(-?[0-9]+),(-?[0-9]+)[[:space:]]([0-9]+)x([0-9]+)$ ]] || return 1
+    echo "region:${BASH_REMATCH[3]}x${BASH_REMATCH[4]}+${BASH_REMATCH[1]}+${BASH_REMATCH[2]}"
+    return 0
+  fi
+}
+
+recorder_backends() {
+  local backend found=false
+  for backend in gpu-screen-recorder wf-recorder; do
+    if command -v "$backend" >/dev/null 2>&1; then
+      echo "$backend"
+      found=true
+    fi
+  done
+  $found || echo "wf-recorder"
+}
+
+start_cancelled() {
+  [[ -e $CANCEL_FILE ]]
+}
+
+end_launched_recorder() {
+  local pid=$1 count=0
+  kill -INT "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && ((count < 50)); do
+    sleep 0.1
+    ((count++))
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+start_screenrecording() {
+  local target
+  target=$(select_target) || return 1
+
+  if [[ $WEBCAM == "true" ]]; then
+    [[ $target == region:* ]] && echo "${target#region:}" >"$REGION_FILE"
+    local webcam_args=(start "--size=$WEBCAM_SIZE")
+    [[ -n $WEBCAM_DEVICE ]] && webcam_args+=("--device=$WEBCAM_DEVICE")
+    omarchy-webcam-overlay "${webcam_args[@]}" || return 1
+    sleep 0.4
+  fi
+
+  local filename="$OUTPUT_DIR/screenrecording-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+  local backend pid audio_dev=""
+
+  for backend in $(recorder_backends); do
+    if ! command -v "$backend" >/dev/null 2>&1; then
+      continue
+    fi
+
+    local cmd=()
+    if [[ $backend == "gpu-screen-recorder" ]]; then
+      local audio_args=()
+      [[ $DESKTOP_AUDIO == "true" ]] && audio_args+=(-a "default_output")
+      [[ $MICROPHONE_AUDIO == "true" ]] && audio_args+=(-a "default_input")
+      if [[ $target == monitor:* ]]; then
+        cmd=(gpu-screen-recorder -w "${target#monitor:}" -f 60 -o "$filename" "${audio_args[@]}")
+      else
+        cmd=(gpu-screen-recorder -w region -region "${target#region:}" -f 60 -o "$filename" "${audio_args[@]}")
+      fi
+    else
+      # wf-recorder
+      local wf_args=(-f "$filename")
+      if [[ $target == monitor:* ]]; then
+        wf_args+=(-o "${target#monitor:}")
+      else
+        local reg="${target#region:}"
+        if [[ $reg =~ ^([0-9]+)x([0-9]+)\+(-?[0-9]+)\+(-?[0-9]+)$ ]]; then
+          wf_args+=(-g "${BASH_REMATCH[3]},${BASH_REMATCH[4]} ${BASH_REMATCH[1]}x${BASH_REMATCH[2]}")
+        fi
+      fi
+      if [[ $DESKTOP_AUDIO == "true" || $MICROPHONE_AUDIO == "true" ]]; then
+        audio_dev=$(wf_audio_device)
+        if [[ -n $audio_dev ]]; then
+          wf_args+=(--audio="$audio_dev")
+        fi
+      fi
+      cmd=(wf-recorder "${wf_args[@]}")
+    fi
+
+    "${cmd[@]}" >>"$LOG_FILE" 2>&1 9>&- &
+    pid=$!
+
+    local tick=0
+    while ((tick < READY_TIMEOUT_TICKS)); do
+      if ! kill -0 "$pid" 2>/dev/null; then
+        break
+      fi
+      if start_cancelled; then
+        end_launched_recorder "$pid"
+        rm -f "$filename"
+        return 1
+      fi
+      if [[ -s $filename ]]; then
+        break
+      fi
+      sleep 0.1
+      ((tick++))
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "$pid" >"$REC_PID_FILE"
+      echo "$filename" >"$RECORDING_FILE"
+      refresh_waybar_indicator
+      return 0
+    fi
+
+    wf_audio_cleanup
+    rm -f "$filename"
+  done
+
+  notify-send -u critical -t 4000 "Screen Recording Error" "Failed to start wf-recorder / gpu-screen-recorder" 2>/dev/null || true
+  return 1
+}
+
+select_recorder() {
+  RECORDER=()
+  RECORDER_VERIFIED=0
+  [[ -f $REC_PID_FILE ]] || return 0
+
+  local pid
+  pid=$(<"$REC_PID_FILE")
+  [[ $pid =~ ^[0-9]+$ ]] && omarchy-capture-screenrecording-process --pid "$pid" || return 1
+  RECORDER=(--pid "$pid")
+  RECORDER_VERIFIED=1
+}
+
+screenrecording_active() {
+  if select_recorder && { ((RECORDER_VERIFIED)) || omarchy-capture-screenrecording-process "${RECORDER[@]}"; }; then
+    return 0
+  else
+    [[ -f $REC_PID_FILE ]] && wf_audio_cleanup
+    return 1
+  fi
+}
+
+finalize_recording() {
+  local latest
+  latest=$(cat "$RECORDING_FILE" 2>/dev/null || true)
+  [[ -f $latest ]] || return 0
+  command -v ffmpeg >/dev/null 2>&1 || return 0
+
+  local video_codec=(-c:v copy)
+  if ffprobe -v error -select_streams v:0 -read_intervals %+0.2 -show_entries packet=flags -of csv=p=0 "$latest" 2>/dev/null | grep -q D; then
+    video_codec=(-c:v libx264 -preset veryfast -crf 20)
+  fi
+
+  local args=(-y -ss 0.1 -i "$latest" "${video_codec[@]}" -movflags +faststart)
+  if ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 "$latest" 2>/dev/null | grep -q audio; then
+    args+=(-ar 48000 -af "volume=enable='lt(t,0.4)':volume=0,afade=t=in:st=0.4:d=0.05,loudnorm=I=-14:TP=-1.5:LRA=11")
+  fi
+
+  local processed="${latest%.mp4}-processed.mp4"
+  if ffmpeg "${args[@]}" "$processed" -loglevel quiet 2>/dev/null; then
+    mv "$processed" "$latest"
+  else
+    rm -f "$processed"
+  fi
+}
+
+recording_details() {
+  local file="$1" seconds="" bytes=0 size="" length=""
+  if command -v ffprobe >/dev/null 2>&1; then
+    seconds=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null || true)
+  fi
+  if [[ $seconds =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    seconds=$(LC_ALL=C printf '%.0f' "$seconds")
+    if ((seconds >= 3600)); then
+      length=$(printf '%d:%02d:%02d' $((seconds / 3600)) $((seconds % 3600 / 60)) $((seconds % 60)))
+    else
+      length=$(printf '%d:%02d' $((seconds / 60)) $((seconds % 60)))
+    fi
+  fi
+
+  bytes=$(stat -c %s "$file" 2>/dev/null) || bytes=0
+  size=$(awk -v b="$bytes" 'BEGIN {
+    split("B KB MB GB", unit); i = 1
+    while (b >= 1000 && i < 4) { b /= 1000; i++ }
+    printf(i == 1 ? "%d %s" : "%.1f %s", b, unit[i])
+  }')
+
+  if [[ -n $length ]]; then
+    echo "$length · $size"
+  else
+    echo "$size"
+  fi
+}
+
+stop_screenrecording() {
+  omarchy-capture-screenrecording-process "${RECORDER[@]}" --signal INT || true
+
+  local count=0
+  while omarchy-capture-screenrecording-process "${RECORDER[@]}" && ((count < 50)); do
+    sleep 0.1
+    count=$((count + 1))
+  done
+
+  refresh_waybar_indicator
+  cleanup_webcam
+  wf_audio_cleanup
+
+  if omarchy-capture-screenrecording-process "${RECORDER[@]}"; then
+    omarchy-capture-screenrecording-process "${RECORDER[@]}" --signal KILL || true
+    notify-send -u critical -t 5000 "Screen Recording Error" "Recorder had to be killed forcefully" 2>/dev/null || true
+  else
+    local filename
+    filename=$(cat "$RECORDING_FILE" 2>/dev/null || true)
+    if [[ -n $filename && -f $filename ]]; then
+      finalize_recording
+      local details
+      details=$(recording_details "$filename")
+      notify-send -u low -t 8000 "Recording saved" "$details — $filename" 2>/dev/null || true
+    fi
+  fi
+
+  rm -f "$RECORDING_FILE" "$REC_PID_FILE"
+}
+
+mkdir -p "$RUNTIME_DIR" || exit 1
+if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+  chmod 700 "$RUNTIME_DIR" || exit 1
+fi
+
+{
+  if [[ $STATUS == "true" ]]; then
+    local_active=1
+    if flock -n 9; then
+      screenrecording_active && local_active=0
+    else
+      select_recorder && { ((RECORDER_VERIFIED)) || omarchy-capture-screenrecording-process "${RECORDER[@]}"; } && local_active=0
+    fi
+    if [[ $STATUS_JSON == "true" ]]; then
+      if ((local_active == 0)); then
+        printf '{"text":"󰻃","class":"active","tooltip":"Screen recording active (click to stop)"}\n'
+      else
+        printf '{"text":"","class":"inactive","tooltip":""}\n'
+      fi
+    fi
+    exit "$local_active"
+  else
+    if ! flock -w 1 9; then
+      touch "$CANCEL_FILE"
+      starter=""
+      [[ -r $STARTING_FILE ]] && starter=$(<"$STARTING_FILE")
+      if [[ $starter =~ ^[0-9]+$ ]] && kill -0 "$starter" 2>/dev/null; then
+        exit 0
+      fi
+      flock 9 || exit 1
+      [[ -e $CANCEL_FILE ]] || exit 0
+      rm -f "$CANCEL_FILE"
+    fi
+
+    if screenrecording_active; then
+      stop_screenrecording
+    elif [[ $STOP_RECORDING == "true" ]]; then
+      exit 1
+    else
+      rm -f "$CANCEL_FILE"
+      echo $$ >"$STARTING_FILE"
+      if start_screenrecording; then
+        rm -f "$STARTING_FILE"
+        if start_cancelled; then
+          end_launched_recorder "$(<"$REC_PID_FILE")"
+          wf_audio_cleanup
+          cleanup_webcam
+          rm -f "$(<"$RECORDING_FILE")" "$REC_PID_FILE" "$RECORDING_FILE"
+          refresh_waybar_indicator
+          rm -f "$CANCEL_FILE"
+        fi
+      else
+        rm -f "$STARTING_FILE"
+        wf_audio_cleanup
+        cleanup_webcam
+        rm -f "$CANCEL_FILE"
+      fi
+    fi
+  fi
+} 9>>"$RUNTIME_DIR/omarchy-screenrecord.lock"

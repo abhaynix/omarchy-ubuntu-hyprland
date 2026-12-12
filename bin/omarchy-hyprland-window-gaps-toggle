@@ -1,0 +1,6 @@
+#!/bin/bash
+
+# Toggle window gaps between default and zero
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+exec "$OMARCHY_PATH/bin/omarchy-hyprland-toggle" window-no-gaps "${1:-toggle}"

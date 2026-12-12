@@ -1,0 +1,105 @@
+#!/bin/bash
+
+# Cycle the current active workspace through dwindle, floating, and scrolling layouts, or set one.
+# Usage: omarchy-hyprland-workspace-layout-toggle [back|dwindle|floating|scrolling]
+
+set -euo pipefail
+
+notify_layout() {
+  local state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layout-notification"
+  local last id
+  [[ -r $state ]] && read -r last < "$state" || true
+  if command -v notify-send >/dev/null 2>&1; then
+    if id=$(notify-send -p ${last:+-r "$last"} -a "Omarchy" "Workspace Layout" "$1" 2>/dev/null) && [[ $id =~ ^[0-9]+$ ]]; then
+      mkdir -p "$(dirname "$state")" && printf '%s\n' "$id" > "$state"
+    fi
+  fi
+}
+
+TARGET="${1:-next}"
+if [[ ! $TARGET =~ ^(next|back|dwindle|floating|scrolling)$ ]]; then
+  echo "Usage: omarchy-hyprland-workspace-layout-toggle [back|dwindle|floating|scrolling]" >&2
+  exit 1
+fi
+
+ACTIVE_WORKSPACE=$(hyprctl activeworkspace -j | jq -r '.id')
+[[ $ACTIVE_WORKSPACE =~ ^[0-9]+$ ]] || exit 1
+
+MODES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layouts"
+MODE_FILE="$MODES_DIR/$ACTIVE_WORKSPACE.conf"
+ACTIVE_FILE="$MODES_DIR/active.conf"
+CURRENT_MODE=$(omarchy-hyprland-workspace-layout-current "$ACTIVE_WORKSPACE")
+
+if [[ $TARGET == "back" ]]; then
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=scrolling ;;
+    scrolling) NEW_MODE=floating ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+elif [[ $TARGET == "next" ]]; then
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=floating ;;
+    floating) NEW_MODE=scrolling ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+else
+  NEW_MODE="$TARGET"
+fi
+
+[[ $NEW_MODE == "$CURRENT_MODE" ]] && exit 0
+
+rebuild_active() {
+  local f
+  mkdir -p "$MODES_DIR"
+  : > "$ACTIVE_FILE"
+  shopt -s nullglob
+  for f in "$MODES_DIR"/*.conf; do
+    [[ $(basename "$f") == "active.conf" ]] && continue
+    cat "$f" >> "$ACTIVE_FILE"
+    printf '\n' >> "$ACTIVE_FILE"
+  done
+}
+
+apply_floating_state() {
+  local ws="$1" want_float="$2"
+  local addr is_float
+  while IFS=$'\t' read -r addr is_float; do
+    [[ -n $addr ]] || continue
+    if [[ $want_float == "1" && $is_float == "false" ]]; then
+      hyprctl dispatch setfloating "address:$addr" >/dev/null 2>&1 || true
+    elif [[ $want_float == "0" && $is_float == "true" ]]; then
+      hyprctl dispatch settiled "address:$addr" >/dev/null 2>&1 || true
+    fi
+  done < <(hyprctl clients -j | jq -r --argjson ws "$ws" '.[] | select(.workspace.id == $ws) | "\(.address)\t\(.floating)"')
+}
+
+# Apply layout live in Hyprland 0.53.3
+if [[ $NEW_MODE == "floating" ]]; then
+  apply_floating_state "$ACTIVE_WORKSPACE" 1
+  SET_MESSAGE="Workspace $ACTIVE_WORKSPACE: Floating"
+else
+  apply_floating_state "$ACTIVE_WORKSPACE" 0
+  hyprctl keyword workspace "$ACTIVE_WORKSPACE, layout:$NEW_MODE" >/dev/null 2>&1 || \
+    hyprctl keyword general:layout "$NEW_MODE" >/dev/null 2>&1 || true
+  if [[ $NEW_MODE == "scrolling" ]]; then
+    SET_MESSAGE="Workspace $ACTIVE_WORKSPACE: Scrolling"
+  else
+    SET_MESSAGE="Workspace $ACTIVE_WORKSPACE: Tiling (Dwindle)"
+  fi
+fi
+
+# Persist workspace layout
+if [[ $NEW_MODE == "$(omarchy-hyprland-workspace-layout-default)" ]]; then
+  rm -f "$MODE_FILE"
+else
+  mkdir -p "$MODES_DIR"
+  {
+    printf '# mode=%s\n' "$NEW_MODE"
+    if [[ $NEW_MODE != "floating" ]]; then
+      printf 'workspace = %s, layout:%s\n' "$ACTIVE_WORKSPACE" "$NEW_MODE"
+    fi
+  } > "$MODE_FILE"
+fi
+rebuild_active
+
+notify_layout "$SET_MESSAGE"

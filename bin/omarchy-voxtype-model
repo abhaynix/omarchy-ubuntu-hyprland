@@ -1,0 +1,27 @@
+#!/bin/bash
+
+# Select and download a Whisper model for Voxtype dictation
+# Usage: omarchy-voxtype-model
+
+set -euo pipefail
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
+DEFAULT_CONFIG="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}/config/voxtype/config.toml"
+
+mkdir -p "$(dirname "$CONFIG_FILE")"
+[[ -f $CONFIG_FILE ]] || cp "$DEFAULT_CONFIG" "$CONFIG_FILE"
+
+models=(
+  "tiny.en     (~75 MB, fastest English)"
+  "base.en     (~142 MB, balanced English)"
+  "small.en    (~466 MB, accurate English)"
+  "medium.en   (~1.5 GB, high accuracy English)"
+  "large-v3-turbo (~1.6 GB, multilingual)"
+)
+
+choice=$(printf '%s\n' "${models[@]}" | rofi -dmenu -i -p "Whisper Model") || exit 0
+model="${choice%%[[:space:]]*}"
+[[ -n $model ]] || exit 0
+
+sed -i -E "s|^model = .*|model = \"$model\"|" "$CONFIG_FILE"
+omarchy-voxtype setup --download

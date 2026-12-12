@@ -1,0 +1,15 @@
+#!/bin/bash
+
+# Waybar status indicator for Voxtype voice-to-text dictation
+# Usage: omarchy-voxtype-status
+
+if command -v voxtype >/dev/null 2>&1; then
+  st=$(voxtype status 2>/dev/null || echo "idle")
+  case "$st" in
+    recording) printf '{"text":"󰍬 REC","class":"recording","tooltip":"Dictation recording"}\n' ;;
+    transcribing) printf '{"text":"󰔟 ...","class":"transcribing","tooltip":"Transcribing..."}\n' ;;
+    *) printf '{"text":"","class":"idle","tooltip":"Dictation idle"}\n' ;;
+  esac
+else
+  exec omarchy-voxtype status --json
+fi

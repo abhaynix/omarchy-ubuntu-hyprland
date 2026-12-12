@@ -1,0 +1,14 @@
+#!/bin/bash
+
+# Open Voxtype configuration in the default editor
+# Usage: omarchy-voxtype-config
+
+set -euo pipefail
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
+DEFAULT_CONFIG="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}/config/voxtype/config.toml"
+
+mkdir -p "$(dirname "$CONFIG_FILE")"
+[[ -f $CONFIG_FILE ]] || cp "$DEFAULT_CONFIG" "$CONFIG_FILE"
+
+exec omarchy-launch-editor "$CONFIG_FILE"

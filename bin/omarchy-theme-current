@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Print the currently active theme name
+
+THEME_NAME_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme.name"
+
+if [[ -f $THEME_NAME_PATH ]]; then
+  sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' "$THEME_NAME_PATH"
+else
+  echo "Unknown"
+fi

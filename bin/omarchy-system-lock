@@ -1,0 +1,8 @@
+#!/bin/bash
+
+# Lock the screen using hyprlock and reset keyboard layout
+
+set -euo pipefail
+
+hyprctl switchxkblayout all 0 >/dev/null 2>&1 || true
+pidof hyprlock >/dev/null 2>&1 || exec hyprlock

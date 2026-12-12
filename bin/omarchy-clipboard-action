@@ -1,0 +1,25 @@
+#!/bin/bash
+
+# Universal copy/paste/cut across terminals (Ctrl+Shift+C/V/X) and GUI apps (Ctrl+C/V/X)
+
+set -euo pipefail
+
+action="${1:-copy}"
+active_json=$(hyprctl activewindow -j 2>/dev/null || echo '{}')
+is_terminal=$(jq -r '
+  ((.tags // []) | any(. == "terminal" or . == "terminal*"))
+  or ((.class // "") | test("^(Alacritty|kitty|com\\.mitchellh\\.ghostty|foot|wezterm|org\\.omarchy\\.|TUI\\.)"; "i"))
+' <<<"$active_json")
+
+case "$action" in
+  copy) key="c" ;;
+  paste) key="v" ;;
+  cut) key="x" ;;
+  *) exit 1 ;;
+esac
+
+if [[ $is_terminal == "true" ]]; then
+  hyprctl dispatch sendshortcut "CTRL SHIFT, $key, activewindow" >/dev/null
+else
+  hyprctl dispatch sendshortcut "CTRL, $key, activewindow" >/dev/null
+fi

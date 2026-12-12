@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+SCRIPTS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/scripts"
+[[ -d "$SCRIPTS_DIR" ]] || SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/waybar/scripts"
+exec python3 "$SCRIPTS_DIR/popup_weather.py" "$@"

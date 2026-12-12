@@ -1,0 +1,42 @@
+#!/bin/bash
+
+# Adjust display brightness with SwayOSD (falling back to brightnessctl)
+
+set -euo pipefail
+
+action="${1:-raise}"
+has_swayosd=false
+pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/null 2>&1 && has_swayosd=true
+
+case "$action" in
+  raise)
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --brightness raise
+    else
+      brightnessctl set 5%+
+    fi
+    ;;
+  lower)
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --brightness lower
+    else
+      brightnessctl set 5%-
+    fi
+    ;;
+  +*)
+    brightnessctl set "${action#+}%"
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --brightness +0 >/dev/null 2>&1 || true
+    fi
+    ;;
+  *%)
+    if [[ $action == *%- ]]; then
+      brightnessctl set "$action"
+    else
+      brightnessctl set "$action"
+    fi
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --brightness +0 >/dev/null 2>&1 || true
+    fi
+    ;;
+esac

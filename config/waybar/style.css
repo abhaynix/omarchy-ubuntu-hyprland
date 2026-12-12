@@ -1,0 +1,119 @@
+@import "../../.local/state/omarchy/current/theme/waybar.css";
+
+* {
+  background-color: @background;
+  color: @foreground;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  font-family: "JetBrainsMono Nerd Font", "omarchy", "JetBrains Mono", "FontAwesome", monospace;
+  font-size: 12px;
+}
+
+window#waybar {
+  background-color: @background;
+  color: @foreground;
+}
+
+.modules-left {
+  margin-left: 8px;
+}
+
+.modules-right {
+  margin-right: 8px;
+}
+
+#custom-omarchy {
+  font-family: "omarchy", "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+  color: @foreground;
+  padding: 0 10px 0 4px;
+}
+
+#custom-omarchy:hover {
+  color: @accent;
+}
+
+#workspaces button {
+  all: initial;
+  padding: 0 6px;
+  margin: 0 1.5px;
+  min-width: 9px;
+  color: @foreground;
+  opacity: 0.7;
+}
+
+#workspaces button.active {
+  color: @accent;
+  opacity: 1.0;
+}
+
+#workspaces button.empty {
+  opacity: 0.35;
+}
+
+#workspaces button.urgent {
+  color: @urgent;
+  opacity: 1.0;
+}
+
+#clock {
+  margin: 0 6px;
+  padding: 0 6px;
+}
+
+#custom-dnd.active {
+  color: @urgent;
+  margin-left: 6px;
+}
+
+#tray,
+#bluetooth,
+#network,
+#pulseaudio,
+#power-profiles-daemon,
+#battery,
+#custom-weather,
+#custom-screenrecording,
+#custom-voxtype,
+#custom-notifications,
+#custom-agents,
+#custom-power {
+  min-width: 12px;
+  margin: 0 7.5px;
+}
+
+#custom-notifications.unread {
+  color: @accent;
+}
+
+#custom-power {
+  margin-right: 2px;
+}
+
+#custom-power:hover {
+  color: @urgent;
+}
+
+#pulseaudio.muted {
+  color: @urgent;
+}
+
+#battery.warning {
+  color: @yellow;
+}
+
+#battery.critical {
+  color: @urgent;
+}
+
+tooltip {
+  background-color: @background;
+  border: 1px solid @accent;
+  border-radius: 0;
+  padding: 4px 8px;
+}
+
+tooltip label {
+  color: @foreground;
+}

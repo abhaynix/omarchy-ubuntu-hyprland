@@ -1,0 +1,15 @@
+#!/bin/bash
+
+# Clipboard history picker via cliphist + Rofi
+
+set -euo pipefail
+
+if ! command -v cliphist >/dev/null 2>&1; then
+  notify-send -u normal "Omarchy" "cliphist is not installed" 2>/dev/null || true
+  exit 1
+fi
+
+choice=$(cliphist list | rofi -dmenu -i -p "Clipboard") || exit 0
+[[ -n $choice ]] || exit 0
+
+printf '%s\n' "$choice" | cliphist decode | wl-copy

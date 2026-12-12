@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# Color picker using hyprpicker
+
+set -euo pipefail
+
+color=$(hyprpicker -a 2>/dev/null || true)
+if [[ -n $color ]]; then
+  notify-send -u low "Color picked" "$color copied to clipboard" 2>/dev/null || true
+fi

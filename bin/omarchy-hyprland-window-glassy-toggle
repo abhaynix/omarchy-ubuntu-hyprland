@@ -1,0 +1,9 @@
+#!/bin/bash
+
+# Toggle frosted glass (window-glassy) mode
+set -euo pipefail
+
+case "$(omarchy-hyprland-toggle window-glassy)" in
+  on) command -v notify-send >/dev/null 2>&1 && notify-send -a "Omarchy" "Frosted Glass" "Window glassy mode enabled" || true ;;
+  off) command -v notify-send >/dev/null 2>&1 && notify-send -a "Omarchy" "Frosted Glass" "Window glassy mode disabled" || true ;;
+esac

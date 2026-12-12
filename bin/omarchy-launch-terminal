@@ -1,0 +1,24 @@
+#!/bin/bash
+
+# Launch Ghostty, inheriting the focused window's working directory when available
+
+set -euo pipefail
+
+cwd=""
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  pid=$(hyprctl activewindow -j 2>/dev/null | jq -r '.pid // empty' || true)
+  if [[ -n $pid && -d /proc/$pid ]]; then
+    child_pid=$(pgrep -P "$pid" 2>/dev/null | tail -n 1 || true)
+    if [[ -n $child_pid && -r /proc/$child_pid/cwd ]]; then
+      cwd=$(readlink -f "/proc/$child_pid/cwd" 2>/dev/null || true)
+    elif [[ -r /proc/$pid/cwd ]]; then
+      cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)
+    fi
+  fi
+fi
+
+if [[ -n $cwd && -d $cwd ]]; then
+  exec ghostty --working-directory="$cwd" "$@"
+else
+  exec ghostty "$@"
+fi

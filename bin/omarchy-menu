@@ -1,0 +1,128 @@
+#!/bin/bash
+
+# Rofi-based Omarchy control menu (replaces Walker / Quickshell omarchy.menu on Ubuntu 26.04.1 LTS)
+# Usage: omarchy-menu [root|appearance|capture|trigger|system|learn]
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+
+rofi_pick() {
+  local prompt="$1"
+  shift
+  printf '%s\n' "$@" | rofi -dmenu -i -p "$prompt"
+}
+
+show_appearance() {
+  local choice
+  choice=$(rofi_pick "Appearance" \
+    "󰸌  Theme Switcher" \
+    "  Background Picker" \
+    "  Next Background" \
+    "󰍜  Toggle Top Bar (Waybar)" \
+    "  Toggle Window Gaps" \
+    "󰗘  Toggle Animations" \
+    "󰂵  Toggle Window Opacity") || return 0
+
+  case "$choice" in
+    *"Theme Switcher") exec "$OMARCHY_PATH/bin/omarchy-theme-switcher" ;;
+    *"Background Picker") exec "$OMARCHY_PATH/bin/omarchy-theme-bg-switcher" ;;
+    *"Next Background") exec "$OMARCHY_PATH/bin/omarchy-theme-bg-next" ;;
+    *"Toggle Top Bar"*) exec "$OMARCHY_PATH/bin/omarchy-toggle-bar" ;;
+    *"Toggle Window Gaps") exec "$OMARCHY_PATH/bin/omarchy-hyprland-window-gaps-toggle" ;;
+    *"Toggle Animations") exec "$OMARCHY_PATH/bin/omarchy-toggle-animations" ;;
+    *"Toggle Window Opacity") exec "$OMARCHY_PATH/bin/omarchy-hyprland-window-transparency-toggle" ;;
+  esac
+}
+
+show_capture() {
+  local choice
+  choice=$(rofi_pick "Capture" \
+    "󰄀  Screenshot (Region)" \
+    "󰖲  Screenshot (Window)" \
+    "󰍹  Screenshot (Fullscreen)" \
+    "  Color Picker") || return 0
+
+  case "$choice" in
+    *"Region"*) exec "$OMARCHY_PATH/bin/omarchy-capture-screenshot" region ;;
+    *"Window"*) exec "$OMARCHY_PATH/bin/omarchy-capture-screenshot" window ;;
+    *"Fullscreen"*) exec "$OMARCHY_PATH/bin/omarchy-capture-screenshot" fullscreen ;;
+    *"Color Picker"*) exec "$OMARCHY_PATH/bin/omarchy-capture-color" ;;
+  esac
+}
+
+show_trigger() {
+  local choice
+  choice=$(rofi_pick "Trigger" \
+    "󰂛  Toggle Do Not Disturb" \
+    "  Toggle Stay Awake (Idle Lock)" \
+    "󰅌  Clipboard History" \
+    "  Emoji Picker") || return 0
+
+  case "$choice" in
+    *"Do Not Disturb"*) exec "$OMARCHY_PATH/bin/omarchy-toggle-dnd" ;;
+    *"Stay Awake"*) exec "$OMARCHY_PATH/bin/omarchy-toggle-idle" ;;
+    *"Clipboard"*) exec "$OMARCHY_PATH/bin/omarchy-menu-clipboard" ;;
+    *"Emoji"*) exec "$OMARCHY_PATH/bin/omarchy-menu-emoji" ;;
+  esac
+}
+
+show_system() {
+  local choice
+  choice=$(rofi_pick "System" \
+    "  About System" \
+    "  Lock Screen" \
+    "󰒲  Suspend" \
+    "󰍃  Logout (Exit Hyprland)" \
+    "󰜉  Reboot" \
+    "  Shutdown") || return 0
+
+  case "$choice" in
+    *"About System"*) exec "$OMARCHY_PATH/bin/omarchy-launch-about" ;;
+    *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
+    *"Suspend"*) exec systemctl suspend ;;
+    *"Logout"*) exec hyprctl dispatch exit ;;
+    *"Reboot"*) exec systemctl reboot ;;
+    *"Shutdown"*) exec systemctl poweroff ;;
+  esac
+}
+
+show_root() {
+  local choice
+  choice=$(rofi_pick "Omarchy" \
+    "󰀻  Apps" \
+    "󰏘  Appearance" \
+    "󱓞  Capture" \
+    "󰔎  Trigger" \
+    "  Keybindings" \
+    "  Audio / Network / Bluetooth" \
+    "  System") || return 0
+
+  case "$choice" in
+    *"Apps") exec rofi -show drun ;;
+    *"Appearance") show_appearance ;;
+    *"Capture") show_capture ;;
+    *"Trigger") show_trigger ;;
+    *"Keybindings") exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
+    *"Audio / Network"*)
+      local sub
+      sub=$(rofi_pick "Settings" "  Audio (pavucontrol)" "󰂯  Bluetooth (blueman)" "󰛳  Network (nm-connection-editor)") || return 0
+      case "$sub" in
+        *"Audio"*) exec pavucontrol ;;
+        *"Bluetooth"*) exec blueman-manager ;;
+        *"Network"*) exec nm-connection-editor ;;
+      esac
+      ;;
+    *"System") show_system ;;
+  esac
+}
+
+case "${1:-root}" in
+  root) show_root ;;
+  appearance | style) show_appearance ;;
+  capture) show_capture ;;
+  trigger | toggle) show_trigger ;;
+  system | power) show_system ;;
+  learn | keybindings) exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
+  *) show_root ;;
+esac

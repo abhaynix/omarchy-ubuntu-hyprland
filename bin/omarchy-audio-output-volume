@@ -1,0 +1,49 @@
+#!/bin/bash
+
+# Adjust output volume with SwayOSD (falling back to wpctl)
+
+set -euo pipefail
+
+action="${1:-raise}"
+has_swayosd=false
+pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/null 2>&1 && has_swayosd=true
+
+case "$action" in
+  raise)
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --output-volume raise
+    else
+      wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+    fi
+    ;;
+  lower)
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --output-volume lower
+    else
+      wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+    fi
+    ;;
+  mute-toggle)
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --output-volume mute-toggle
+    else
+      wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+    fi
+    ;;
+  +*)
+    step="${action#+}"
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --output-volume "$step"
+    else
+      wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ "${step}%+"
+    fi
+    ;;
+  -*)
+    step="${action#-}"
+    if [[ $has_swayosd == true ]]; then
+      swayosd-client --output-volume "-$step"
+    else
+      wpctl set-volume @DEFAULT_AUDIO_SINK@ "${step}%-"
+    fi
+    ;;
+esac

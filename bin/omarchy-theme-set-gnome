@@ -1,0 +1,22 @@
+#!/bin/bash
+
+# Apply current Omarchy theme color-scheme and GTK theme via gsettings
+
+set -euo pipefail
+
+[[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || exit 0
+command -v gsettings >/dev/null 2>&1 || exit 0
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+COLORS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
+[[ -f $COLORS_FILE ]] || exit 0
+
+mode=$("$OMARCHY_PATH/bin/omarchy-theme-color" --file "$COLORS_FILE" mode)
+
+if [[ $mode == "light" ]]; then
+  gsettings set org.gnome.desktop.interface color-scheme "prefer-light" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface gtk-theme "Adwaita" 2>/dev/null || true
+else
+  gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface gtk-theme "Adwaita-dark" 2>/dev/null || true
+fi

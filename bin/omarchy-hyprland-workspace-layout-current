@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# Print the layout of a workspace: dwindle, floating, or scrolling
+set -euo pipefail
+
+if [[ -n ${1:-} ]]; then
+  WORKSPACE_ID="$1"
+  TILED_LAYOUT=$(hyprctl workspaces -j 2>/dev/null | jq -r --arg id "$WORKSPACE_ID" 'first(.[] | select((.id | tostring) == $id) | .tiledLayout) // empty' || true)
+else
+  read -r WORKSPACE_ID TILED_LAYOUT < <(hyprctl activeworkspace -j 2>/dev/null | jq -r '"\(.id // "") \(.tiledLayout // "")"' || echo "")
+fi
+
+MODES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layouts"
+
+if [[ $WORKSPACE_ID =~ ^[0-9]+$ ]] && (( WORKSPACE_ID >= 1 )); then
+  MODE=$(sed -n 's/^# mode=\([a-z]*\)$/\1/p' "$MODES_DIR/$WORKSPACE_ID.conf" 2>/dev/null | head -n1 || true)
+  if [[ -z $MODE && -f $MODES_DIR/default.conf ]]; then
+    MODE=$(omarchy-hyprland-workspace-layout-default)
+  fi
+fi
+
+MODE="${MODE:-$TILED_LAYOUT}"
+echo "${MODE:-dwindle}"

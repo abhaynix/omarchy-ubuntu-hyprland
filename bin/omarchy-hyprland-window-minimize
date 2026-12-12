@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# Minimize a window to special:minimized (active window if no address is provided).
+set -euo pipefail
+
+if [[ -n ${1:-} ]]; then
+  ADDRESS="$1"
+  WORKSPACE=$(hyprctl clients -j | jq -r --arg address "$ADDRESS" 'first(.[] | select(.address == $address) | .workspace.id) // empty')
+else
+  read -r ADDRESS WORKSPACE < <(hyprctl activewindow -j | jq -r '"\(.address // "") \(.workspace.id // "")"')
+fi
+
+[[ -n $ADDRESS && $WORKSPACE =~ ^[0-9]+$ ]] || exit 1
+
+hyprctl dispatch movetoworkspacesilent "special:minimized,address:$ADDRESS" >/dev/null
+hyprctl dispatch workspace "$WORKSPACE" >/dev/null 2>&1 || true

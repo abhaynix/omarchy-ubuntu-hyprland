@@ -1,0 +1,78 @@
+#!/bin/bash
+
+# Pick a background image or video for the current theme using Rofi
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy/bg-thumbs"
+THEME_NAME=$(cat "$STATE_DIR/current/theme.name" 2>/dev/null || true)
+THEME_BACKGROUNDS_PATH="$STATE_DIR/current/theme/backgrounds"
+USER_BACKGROUNDS_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$THEME_NAME"
+CURRENT_BACKGROUND=$(readlink -f "$STATE_DIR/current/background" 2>/dev/null || true)
+
+search_dirs=()
+[[ -d $USER_BACKGROUNDS_PATH ]] && search_dirs+=("$USER_BACKGROUNDS_PATH")
+[[ -d $THEME_BACKGROUNDS_PATH ]] && search_dirs+=("$THEME_BACKGROUNDS_PATH")
+
+BACKGROUNDS=()
+if (( ${#search_dirs[@]} > 0 )); then
+  mapfile -d '' -t BACKGROUNDS < <(
+    find -L "${search_dirs[@]}" -maxdepth 1 -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
+         -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+      -print0 2>/dev/null | sort -z
+  )
+fi
+
+if (( ${#BACKGROUNDS[@]} == 0 )); then
+  notify-send -u low "Omarchy" "No backgrounds found; add media to ~/.config/omarchy/backgrounds/$THEME_NAME/" 2>/dev/null || true
+  exit 0
+fi
+
+resolve_thumb() {
+  local bg="$1"
+  case "${bg,,}" in
+    *.mp4 | *.m4v | *.mov | *.webm | *.mkv | *.avi | *.gif)
+      if command -v ffmpeg >/dev/null 2>&1; then
+        mkdir -p "$CACHE_DIR"
+        local hash thumb
+        hash=$(printf '%s' "$bg" | sha256sum | cut -d' ' -f1)
+        thumb="$CACHE_DIR/$hash.png"
+        if [[ ! -f $thumb || $bg -nt $thumb ]]; then
+          ffmpeg -y -loglevel error -i "$bg" -vframes 1 -vf "scale=256:-1" "$thumb" 2>/dev/null || true
+        fi
+        if [[ -f $thumb ]]; then
+          printf '%s\n' "$thumb"
+          return 0
+        fi
+      fi
+      printf '%s\n' "$bg"
+      ;;
+    *)
+      printf '%s\n' "$bg"
+      ;;
+  esac
+}
+
+selected=$(
+  for bg in "${BACKGROUNDS[@]}"; do
+    label=$(basename "$bg")
+    thumb=$(resolve_thumb "$bg")
+    if [[ $(realpath "$bg") == "$CURRENT_BACKGROUND" ]]; then
+      printf '%s (current)\0icon\x1f%s\n' "$label" "$thumb"
+    else
+      printf '%s\0icon\x1f%s\n' "$label" "$thumb"
+    fi
+  done | rofi -dmenu -i -show-icons -p "Background"
+) || exit 0
+
+selected="${selected% (current)}"
+[[ -n $selected ]] || exit 0
+
+for bg in "${BACKGROUNDS[@]}"; do
+  if [[ $(basename "$bg") == "$selected" ]]; then
+    exec "$OMARCHY_PATH/bin/omarchy-theme-bg-set" "$bg"
+  fi
+done

@@ -1,0 +1,29 @@
+#!/bin/bash
+
+# Screenshot utility for Ubuntu Hyprland using grim + slurp + wl-copy
+# Usage: omarchy-capture-screenshot [region|window|fullscreen]
+
+set -euo pipefail
+
+mode="${1:-region}"
+out_dir="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"
+mkdir -p "$out_dir"
+out_file="$out_dir/screenshot-$(date +%Y-%m-%d_%H-%M-%S).png"
+
+case "$mode" in
+  fullscreen)
+    grim "$out_file"
+    ;;
+  window)
+    geom=$(hyprctl activewindow -j | jq -r '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"')
+    grim -g "$geom" "$out_file"
+    ;;
+  region | *)
+    geom=$(slurp) || exit 0
+    [[ -n $geom ]] || exit 0
+    grim -g "$geom" "$out_file"
+    ;;
+esac
+
+wl-copy < "$out_file"
+notify-send -u low -i "$out_file" "Screenshot saved" "Copied to clipboard and saved to $out_file" 2>/dev/null || true

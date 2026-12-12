@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# Pick a webcam and start a screen recording with desktop + mic audio and webcam overlay
+# Usage: omarchy-capture-screenrecording-with-webcam
+
+set -euo pipefail
+
+mapfile -t devices < <(omarchy-capture-webcam-list)
+if (( ${#devices[@]} == 0 )); then
+  notify-send -u critical -t 3000 "No webcam found" "No V4L2 video capture device detected" 2>/dev/null || true
+  exit 1
+fi
+
+if (( ${#devices[@]} == 1 )); then
+  device="${devices[0]%%[[:space:]]*}"
+else
+  selection=$(printf '%s\n' "${devices[@]}" | rofi -dmenu -i -p "Select Webcam") || exit 1
+  device="${selection%%[[:space:]]*}"
+fi
+
+exec omarchy-capture-screenrecording \
+  --with-desktop-audio --with-microphone-audio \
+  --with-webcam --webcam-device="$device"

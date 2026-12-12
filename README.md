@@ -1,0 +1,64 @@
+# Omarchy Hyprland Port for Ubuntu 26.04.1 LTS
+
+Port of **Omarchy (`omarchy-src` v4.0.0.alpha)** desktop aesthetics, keybindings, Hyprland configuration, Ghostty terminal, and 24 built-in color themes adapted for **Ubuntu 26.04.1 LTS (Resolute Raccoon)** and **Hyprland 0.53.3**.
+
+## What Was Adapted from `omarchy-src`
+
+Omarchy `4.0.0.alpha` targets Arch Linux with a bleeding-edge Hyprland (`0.56.2`) Lua config layer and a Quickshell desktop (`shell/`). Because Ubuntu 26.04.1 LTS natively packages **Hyprland `0.53.3+ds-4`** (`libhyprlang2`), **Waybar `0.15.0`**, **Mako `1.10.0`**, **Ghostty `1.3.0`**, **Rofi `2.0.0` (Wayland)**, and **SwayOSD `0.3.0`** (and does not package Quickshell, Walker, `pacman`, `yay`, `snapper`, or `limine`), this port translates and maps the stack cleanly:
+
+1. **Hyprland 0.53.3+ Config & Plugins (`config/hypr/`)**
+   - Translated `config/hypr/*.lua` and `default/hypr/*.lua` to modular Hyprlang `.conf` files (`hyprland.conf`, `envs.conf`, `gpu-env.conf`, `monitors.conf`, `input.conf`, `looknfeel.conf`, `windows.conf`, `bindings.conf`, `plugins.conf`, `autostart.conf`).
+   - Enabled official Ubuntu `hyprland-plugin-hyprbars` and `hyprland-plugin-hyprscrolling` plugins (`plugins.conf`), per-monitor 1–10 workspace blocks (`omarchy-hyprland-monitor-workspaces`), dynamic layout cycling (dwindle / floating / scrolling), window minimizing, saved window widths, and all 10 runtime toggles (`toggles/*.conf`, including `window-glassy`, `bar-glassy`, `dock-glassy`, `corners-*`, `single-window-aspect-ratio`).
+   - Restored regional (`global` / `cn`) and Japanese (`jis`) keyboard & `fcitx5` input-method binding packs in `config/hypr/bindings/` with `switch-region.sh`.
+   - Replaced deprecated/removed `windowrulev2` and legacy `layerrule` with Hyprland 0.53 block syntax (`windowrule { match:class = ... }` and `layerrule { match:namespace = ... }`).
+   - Tailored GPU environment for hybrid Intel + NVIDIA laptops (`GSK_RENDERER=gl`, `NVD_BACKEND=direct`, leaving Intel GLX/VA-API active when Intel drives `boot_vga`).
+2. **Waybar, GTK4 Popups, Notifications (OTP Redaction), Ghostty, Rofi, SwayOSD**
+   - `config/waybar/`: 26px Omarchy top bar with interactive drag-reorder bar modules (`omarchy-bar-reorder`), GTK4 popups for Calendar, Weather (`wttr.in`), Elsewhen timezone converter, and AI Agents (`omarchy-popup-*`).
+   - Stacked GTK4 toast notification daemon (`omarchy-notify-daemon`) with persistent `0600` history (`omarchy-notify-history`) and automatic SMS/OTP code redaction + `Copy Code` action (with `mako` as fallback).
+   - `config/ghostty/`, `config/rofi/`, `config/swayosd/`, `config/hypr/hyprlock.conf`, `hypridle.conf`.
+3. **Capture, OCR, QR, Webcam Overlay & Voxtype Voice-to-Text**
+   - Screen recording (`wf-recorder` / `gpu-screen-recorder` + `ffmpeg` + Waybar status), OCR (`tesseract-ocr`), QR decode (`zbarimg`), PiP webcam overlay (`ffplay`/`mpv` v4l2), and Voxtype voice dictation (`whisper.cpp` + `wtype`/`ydotool` + `config/voxtype/config.toml`).
+4. **24 Themes, Animated Wallpapers, Papercraft Icons & Frosted Glass CSS (`themes/`, `templates/`, `icons/`, `assets/`, `bin/`)**
+   - Copied all 24 Omarchy themes and translated the 5 `hyprland.lua` overrides into `hyprland.conf`.
+   - Animated `.mp4`/`.webm`/`.gif` wallpapers & boot intros via `mpvpaper` (built from source by `install.sh`, with `ffmpeg`+`swaybg` fallback).
+   - Dynamic SVG app-icon retinting (`icons/papercraft`, `arcade`, `original`) and Frosted Glass CSS (`window-glassy` + `omarchy-theme-set-glass` across Waybar, Rofi, Mako, SwayOSD, Ghostty, and GTK 4.0).
+   - Excluded Arch-only scripts (`pacman`, `yay`, `snapper`, `limine`, `migrations`, `arch-chroot`).
+
+## Installation
+
+```bash
+cd ubuntu-hyprland-port
+./install.sh
+```
+
+Useful flags:
+- `./install.sh --dry-run` — Preview actions without making changes
+- `./install.sh --skip-packages` — Deploy configs/scripts/themes without calling `sudo apt-get` or building `mpvpaper`
+- `./install.sh --theme catppuccin` — Start with a specific theme
+- `./install.sh --region <global|cn>` — Select regional web-app binding pack (`global` or `cn`)
+- `./install.sh --jis` / `--no-jis` — Enable or disable Japanese (JIS) keyboard binding overrides (auto-detected from `/etc/default/keyboard` if omitted)
+- `./install.sh --verify-only` — Run post-install checks only
+
+Existing `~/.config/{hypr,waybar,mako,ghostty,rofi,swayosd,btop}` targets that differ are backed up automatically under `~/.local/state/omarchy/backups/<timestamp>/`.
+
+## Key Highlights
+
+- `Super + Return`: Ghostty terminal (inherits focused cwd)
+- `Super + Space`: Omarchy Control Menu (Rofi)
+- `Super + Alt + Space`: App Launcher (`rofi -show drun`)
+- `Super + Ctrl + T`: Theme Switcher (live reload across Hyprland, Waybar, Mako, Rofi, Ghostty, SwayOSD, btop, GTK, and Papercraft SVG icons)
+- `Super + Shift + Alt + Space`: Icon Set Switcher (`papercraft`, `arcade`, `original`)
+- `Super + Ctrl + W`: Background Picker (`swaybg` / `mpvpaper`)
+- `Super + Ctrl + G`: Toggle Frosted Glass (`window-glassy` + CSS backdrop blur)
+- `Super + Ctrl + Shift + R`: Region (`global`/`cn`) & JIS Keyboard Switcher
+- `Super + L`: Cycle Workspace Layout (dwindle / floating / scrolling)
+- `Super + [` / `]`: Scroll column left/right (in scrolling layout)
+- `Super + K`: Searchable Keybindings Menu
+- `Super + N`: Notification History (GTK4 + OTP redaction)
+- `Super + Shift + Ctrl + B`: Reorder Waybar Modules (GTK4 drag-and-drop)
+- `Super + Alt + C` / `Super + Ctrl + Alt + W/E/A`: Calendar, Weather, Elsewhen, and AI Agents popups
+- `Super + Ctrl + V`: Clipboard History (`cliphist` + Rofi)
+- `Super + ` ` (grave): Quake Console (`special:qconsole`)
+- `Print` / `Super + Ctrl + Print` / `Alt + Print`: Screenshot / OCR / Screen Recording
+- `Super + Alt + W` / `Alt + Space`: Webcam PiP Overlay / Voxtype Voice Dictation
+- `Super + Escape`: System Power Menu

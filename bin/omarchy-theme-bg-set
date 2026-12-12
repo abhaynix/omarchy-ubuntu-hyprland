@@ -1,0 +1,39 @@
+#!/bin/bash
+
+# Set the current background image or video and apply it (with optional intro)
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+
+if [[ -z ${1:-} ]]; then
+  echo "Usage: omarchy-theme-bg-set <path-to-media>" >&2
+  exit 1
+fi
+
+BACKGROUND=$(realpath "$1")
+CURRENT_BACKGROUND_LINK="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/background"
+
+if [[ ! -f $BACKGROUND ]]; then
+  echo "File does not exist: $BACKGROUND" >&2
+  exit 1
+fi
+
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/omarchy-theme-set.lock"
+flock 9
+
+INTRO=""
+if [[ -x $OMARCHY_PATH/bin/omarchy-theme-bg-boot-intro ]]; then
+  INTRO=$("$OMARCHY_PATH/bin/omarchy-theme-bg-boot-intro" --resolve-enabled "$BACKGROUND" 2>/dev/null || true)
+elif command -v omarchy-theme-bg-boot-intro >/dev/null 2>&1; then
+  INTRO=$(omarchy-theme-bg-boot-intro --resolve-enabled "$BACKGROUND" 2>/dev/null || true)
+fi
+
+mkdir -p "$(dirname "$CURRENT_BACKGROUND_LINK")"
+ln -nsf "$BACKGROUND" "$CURRENT_BACKGROUND_LINK"
+
+if [[ -x $OMARCHY_PATH/bin/omarchy-theme-bg-apply ]]; then
+  "$OMARCHY_PATH/bin/omarchy-theme-bg-apply" "$BACKGROUND" "$INTRO"
+else
+  omarchy-theme-bg-apply "$BACKGROUND" "$INTRO"
+fi
