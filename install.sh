@@ -73,6 +73,7 @@ UBUNTU_PACKAGES=(
   network-manager-applet
   blueman
   python3
+  rustc
   python3-gi
   gir1.2-gtk-4.0
   jq
@@ -99,6 +100,7 @@ UBUNTU_PACKAGES=(
   fonts-jetbrains-mono
   fonts-font-awesome
   fonts-noto-color-emoji
+  nvidia-vaapi-driver
 )
 
 usage() {
@@ -168,11 +170,13 @@ err()  { printf '[omarchy-ubuntu] ERROR: %s\n' "$*" >&2; }
 
 detect_gpu_profile() {
   local pci_dir="/sys/bus/pci/devices"
-  local dev vendor device_id boot_vga
+  local dev vendor device_id boot_vga bdf
   HAS_NVIDIA=false
   NVIDIA_GSP=false
   NVIDIA_IS_DISPLAY=false
   HAS_INTEL=false
+  NVIDIA_CARD_PATH=""
+  INTEL_CARD_PATH=""
 
   shopt -s nullglob
   for dev in "$pci_dir"/*; do
@@ -180,6 +184,7 @@ detect_gpu_profile() {
     [[ $(<"$dev/class") == 0x03* ]] || continue
     vendor=$(<"$dev/vendor")
     device_id=$(<"$dev/device")
+    bdf=$(basename "$dev")
     boot_vga=0
     [[ -f $dev/boot_vga ]] && boot_vga=$(<"$dev/boot_vga")
 
@@ -187,8 +192,10 @@ detect_gpu_profile() {
       HAS_NVIDIA=true
       (( device_id >= 0x1e00 )) && NVIDIA_GSP=true
       (( boot_vga == 1 )) && NVIDIA_IS_DISPLAY=true
+      [[ -e /dev/dri/by-path/pci-${bdf}-card ]] && NVIDIA_CARD_PATH="/dev/dri/by-path/pci-${bdf}-card"
     elif [[ $vendor == "0x8086" ]]; then
       HAS_INTEL=true
+      [[ -e /dev/dri/by-path/pci-${bdf}-card ]] && INTEL_CARD_PATH="/dev/dri/by-path/pci-${bdf}-card"
     fi
   done
 }
@@ -201,18 +208,21 @@ render_gpu_env_conf() {
 EOF
 
   if [[ $HAS_NVIDIA == true ]]; then
+    if [[ -n $NVIDIA_CARD_PATH ]]; then
+      if [[ $HAS_INTEL == true && -n $INTEL_CARD_PATH ]]; then
+        printf '# Primary compositor/rendering on NVIDIA dGPU; keep Intel secondary for eDP-1 scanout\n'
+        printf 'env = AQ_DRM_DEVICES,%s:%s\n' "$NVIDIA_CARD_PATH" "$INTEL_CARD_PATH"
+      else
+        printf 'env = AQ_DRM_DEVICES,%s\n' "$NVIDIA_CARD_PATH"
+      fi
+    fi
     if [[ $NVIDIA_GSP == false ]]; then
       printf 'env = NVD_BACKEND,egl\n'
     fi
-    if [[ $NVIDIA_IS_DISPLAY == true ]]; then
-      printf 'env = LIBVA_DRIVER_NAME,nvidia\n'
-      printf 'env = __GLX_VENDOR_LIBRARY_NAME,nvidia\n'
-    else
-      cat <<'EOF'
-# Hybrid laptop detected (display driven by iGPU, NVIDIA available for offload):
-# Keeping LIBVA_DRIVER_NAME and __GLX_VENDOR_LIBRARY_NAME unset so Chromium video works.
-EOF
-    fi
+    printf 'env = LIBVA_DRIVER_NAME,nvidia\n'
+    printf 'env = __GLX_VENDOR_LIBRARY_NAME,nvidia\n'
+    printf 'env = __NV_PRIME_RENDER_OFFLOAD,1\n'
+    printf 'env = __VK_LAYER_NV_optimus,NVIDIA_only\n'
   else
     printf '# No NVIDIA GPU detected; using default Mesa Wayland drivers.\n'
   fi
@@ -573,7 +583,7 @@ verify_installation() {
     fi
     first_line=$(head -n1 "$script" 2>/dev/null || true)
     if [[ $first_line == *python* ]]; then
-      if command -v python3 >/dev/null 2>&1 && ! python3 -m py_compile "$script"; then
+      if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read(), sys.argv[1])' "$script"; then
         err "Python syntax error in: $script"
         (( ++errors ))
       fi
@@ -587,7 +597,7 @@ verify_installation() {
     local pyfile
     for pyfile in "$CONFIG_DIR"/waybar/scripts/*.py; do
       [[ -f $pyfile ]] || continue
-      if ! python3 -m py_compile "$pyfile"; then
+      if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read(), sys.argv[1])' "$pyfile"; then
         err "Python syntax error in: $pyfile"
         (( ++errors ))
       fi
