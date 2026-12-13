@@ -189,7 +189,7 @@ fix_user_ownership() {
   [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]] || return 0
   local p
   for p in "$@"; do
-    [[ -e $p ]] && chown -R "$TARGET_USER:$TARGET_GROUP" "$p"
+    [[ -e $p || -L $p ]] && chown -RP "$TARGET_USER:$TARGET_GROUP" "$p"
   done
 }
 
@@ -225,6 +225,30 @@ detect_gpu_profile() {
   done
 }
 
+resolve_aq_drm_path() {
+  local by_path="$1"
+  local link_path="$2"
+  if [[ $link_path != *:* ]]; then
+    printf '%s\n' "$link_path"
+  else
+    readlink -f "$by_path"
+  fi
+}
+
+sync_gpu_dri_symlinks() {
+  detect_gpu_profile
+  local nvidia_link="$CONFIG_DIR/hypr/dri-nvidia"
+  local intel_link="$CONFIG_DIR/hypr/dri-intel"
+  rm -f "$nvidia_link" "$intel_link"
+
+  if [[ $HAS_NVIDIA == true && ( $GPU_MODE == "nvidia" || $NVIDIA_IS_DISPLAY == true ) && -n $NVIDIA_CARD_PATH && $CONFIG_DIR != *:* ]]; then
+    ln -sfn "$NVIDIA_CARD_PATH" "$nvidia_link"
+    if [[ $HAS_INTEL == true && -n $INTEL_CARD_PATH ]]; then
+      ln -sfn "$INTEL_CARD_PATH" "$intel_link"
+    fi
+  fi
+}
+
 render_gpu_env_conf() {
   detect_gpu_profile
   cat <<EOF
@@ -239,11 +263,16 @@ EOF
 
     if [[ $GPU_MODE == "nvidia" || $NVIDIA_IS_DISPLAY == true ]]; then
       if [[ -n $NVIDIA_CARD_PATH ]]; then
+        local nvidia_aq_path intel_aq_path
+        nvidia_aq_path=$(resolve_aq_drm_path "$NVIDIA_CARD_PATH" "$CONFIG_DIR/hypr/dri-nvidia")
         if [[ $HAS_INTEL == true && -n $INTEL_CARD_PATH ]]; then
+          intel_aq_path=$(resolve_aq_drm_path "$INTEL_CARD_PATH" "$CONFIG_DIR/hypr/dri-intel")
           printf '# Primary compositor/rendering on NVIDIA dGPU; keep Intel secondary for eDP-1 scanout\n'
-          printf 'env = AQ_DRM_DEVICES,%s:%s\n' "$NVIDIA_CARD_PATH" "$INTEL_CARD_PATH"
+          printf '# Colon-free symlinks prevent Aquamarine from splitting /dev/dri/by-path/pci-* on ":"\n'
+          printf 'env = AQ_DRM_DEVICES,%s:%s\n' "$nvidia_aq_path" "$intel_aq_path"
         else
-          printf 'env = AQ_DRM_DEVICES,%s\n' "$NVIDIA_CARD_PATH"
+          printf '# Colon-free symlink prevents Aquamarine from splitting /dev/dri/by-path/pci-* on ":"\n'
+          printf 'env = AQ_DRM_DEVICES,%s\n' "$nvidia_aq_path"
         fi
       fi
       printf 'env = LIBVA_DRIVER_NAME,nvidia\n'
@@ -449,10 +478,11 @@ deploy_files() {
     "$REPO_DIR/config/xdg-desktop-portal/hyprland-portals.conf" \
     "$CONFIG_DIR/xdg-desktop-portal/hyprland-portals.conf"
 
-  # Write GPU-specific env file tailored to this machine
+  # Write GPU-specific env file and colon-free DRM symlinks tailored to this machine
   if [[ $DRY_RUN == true ]]; then
-    log "[dry-run] Would write $CONFIG_DIR/hypr/gpu-env.conf"
+    log "[dry-run] Would update DRM symlinks and write $CONFIG_DIR/hypr/gpu-env.conf"
   else
+    sync_gpu_dri_symlinks
     render_gpu_env_conf >"$CONFIG_DIR/hypr/gpu-env.conf"
   fi
 
@@ -667,6 +697,29 @@ verify_installation() {
       (( ++errors ))
     fi
   fi
+
+  # Validate AQ_DRM_DEVICES paths (Aquamarine splits on ':', so each entry must resolve directly to a DRM char device)
+  local aq_line aq_val dev
+  while IFS= read -r aq_line; do
+    if [[ $aq_line =~ ^[[:space:]]*env[[:space:]]*=[[:space:]]*AQ_DRM_DEVICES[[:space:]]*,[[:space:]]*(.+)$ ]]; then
+      aq_val="${BASH_REMATCH[1]}"
+      aq_val="${aq_val%%#*}"
+      aq_val="${aq_val%"${aq_val##*[![:space:]]}"}"
+      if [[ -z $aq_val ]]; then
+        err "Empty AQ_DRM_DEVICES value in $CONFIG_DIR/hypr/gpu-env.conf"
+        (( ++errors ))
+        continue
+      fi
+      local -a aq_devs=()
+      IFS=':' read -r -a aq_devs <<<"$aq_val"
+      for dev in "${aq_devs[@]}"; do
+        if [[ -z $dev || ! -e $dev || ! -c $dev ]]; then
+          err "Invalid AQ_DRM_DEVICES entry '$dev' in $CONFIG_DIR/hypr/gpu-env.conf (paths must not contain ':' and must resolve to a DRM device)"
+          (( ++errors ))
+        fi
+      done
+    fi
+  done < <(grep -E '^[[:space:]]*env[[:space:]]*=[[:space:]]*AQ_DRM_DEVICES[[:space:]]*,' "$CONFIG_DIR/hypr/gpu-env.conf" 2>/dev/null || true)
 
   # Verify Hyprland config syntax as TARGET_USER with a valid XDG_RUNTIME_DIR
   if command -v Hyprland >/dev/null 2>&1; then
