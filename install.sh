@@ -7,12 +7,23 @@
 set -euo pipefail
 
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-ubuntu"
-BIN_DIR="$HOME/.local/bin"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
-FONTS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
-BACKUP_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/backups/$(date +%Y%m%d-%H%M%S)"
+
+TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
+  TARGET_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  TARGET_HOME="${TARGET_HOME:-$HOME}"
+  export HOME="$TARGET_HOME"
+else
+  TARGET_HOME="$HOME"
+fi
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$TARGET_HOME/.config}"
+DATA_DIR="${XDG_DATA_HOME:-$TARGET_HOME/.local/share}/omarchy-ubuntu"
+BIN_DIR="$TARGET_HOME/.local/bin"
+STATE_DIR="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy"
+FONTS_DIR="${XDG_DATA_HOME:-$TARGET_HOME/.local/share}/fonts"
+BACKUP_ROOT="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy/backups/$(date +%Y%m%d-%H%M%S)"
 
 DRY_RUN=false
 SKIP_PACKAGES=false
@@ -553,6 +564,7 @@ verify_installation() {
   # Verify scripts syntax & executability (bash or python3)
   local script first_line
   for script in "$DATA_DIR"/bin/*; do
+    [[ -f $script ]] || continue
     if [[ ! -x $script ]]; then
       err "Script not executable: $script"
       (( ++errors ))
@@ -590,13 +602,22 @@ verify_installation() {
 
   # Verify Hyprland config syntax if Hyprland is installed
   if command -v Hyprland >/dev/null 2>&1; then
-    if Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" >/dev/null 2>&1; then
+    local verify_runtime_dir="" created_runtime_dir=false
+    if [[ -z ${XDG_RUNTIME_DIR:-} || ! -d ${XDG_RUNTIME_DIR:-} ]]; then
+      verify_runtime_dir=$(mktemp -d)
+      chmod 700 "$verify_runtime_dir"
+      created_runtime_dir=true
+    else
+      verify_runtime_dir="$XDG_RUNTIME_DIR"
+    fi
+    if XDG_RUNTIME_DIR="$verify_runtime_dir" Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" >/dev/null 2>&1; then
       log "PASS: Hyprland --verify-config succeeded"
     else
       err "Hyprland --verify-config failed on $CONFIG_DIR/hypr/hyprland.conf"
-      Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" || true
+      XDG_RUNTIME_DIR="$verify_runtime_dir" Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" || true
       (( ++errors ))
     fi
+    [[ $created_runtime_dir == true ]] && rm -rf "$verify_runtime_dir"
   else
     warn "Hyprland binary not installed yet; skipped live Hyprland --verify-config check"
     (( ++warnings ))
@@ -637,6 +658,12 @@ main() {
   apply_initial_theme
 
   if [[ $DRY_RUN == false ]]; then
+    if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
+      local p
+      for p in "$CONFIG_DIR" "$DATA_DIR" "$BIN_DIR" "$STATE_DIR" "$FONTS_DIR" "$TARGET_HOME/.local/share/icons"; do
+        [[ -e $p ]] && chown -R "$TARGET_USER:$TARGET_GROUP" "$p"
+      done
+    fi
     verify_installation
     log "Done! Ensure $BIN_DIR is in your PATH and select 'Hyprland' at the display manager."
   else
