@@ -610,11 +610,18 @@ verify_installation() {
     else
       verify_runtime_dir="$XDG_RUNTIME_DIR"
     fi
-    if XDG_RUNTIME_DIR="$verify_runtime_dir" Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" >/dev/null 2>&1; then
+    local hypr_verify_cmd=(env HOME="$TARGET_HOME" XDG_RUNTIME_DIR="$verify_runtime_dir" Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf")
+    if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
+      [[ $created_runtime_dir == true ]] && chown "$TARGET_USER:$TARGET_GROUP" "$verify_runtime_dir"
+      hypr_verify_cmd=(sudo -u "$TARGET_USER" "${hypr_verify_cmd[@]}")
+    elif [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+      hypr_verify_cmd+=(--i-am-really-stupid)
+    fi
+    if "${hypr_verify_cmd[@]}" >/dev/null 2>&1; then
       log "PASS: Hyprland --verify-config succeeded"
     else
       err "Hyprland --verify-config failed on $CONFIG_DIR/hypr/hyprland.conf"
-      XDG_RUNTIME_DIR="$verify_runtime_dir" Hyprland --verify-config -c "$CONFIG_DIR/hypr/hyprland.conf" || true
+      "${hypr_verify_cmd[@]}" || true
       (( ++errors ))
     fi
     [[ $created_runtime_dir == true ]] && rm -rf "$verify_runtime_dir"
