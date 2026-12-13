@@ -191,7 +191,7 @@ class ElsewhenApp(Gtk.Application):
 
         hour = dt.hour
         day_icon = "󰖙" if 7 <= hour < 19 else "󰖔"
-        time_lbl = Gtk.Label(label=f"{day_icon} {dt.strftime('%H:%M')}", xalign=1)
+        time_lbl = Gtk.Label(label=f"{day_icon} {dt.strftime('%I:%M %p')}", xalign=1)
         time_lbl.add_css_class("omarchy-title")
         card.append(time_lbl)
 

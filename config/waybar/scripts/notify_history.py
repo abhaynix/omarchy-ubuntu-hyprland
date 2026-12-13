@@ -114,7 +114,7 @@ class NotifyHistoryApp(Gtk.Application):
             card.add_css_class("omarchy-card")
 
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            ts = datetime.datetime.fromtimestamp(float(item.get("ts", 0))).strftime("%m-%d %H:%M")
+            ts = datetime.datetime.fromtimestamp(float(item.get("ts", 0))).strftime("%m-%d %I:%M %p")
             meta = Gtk.Label(label=f"{app} · {ts}", xalign=0)
             meta.add_css_class("omarchy-subtitle")
             meta.set_hexpand(True)

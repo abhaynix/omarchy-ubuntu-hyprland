@@ -29,7 +29,7 @@ class CalendarApp(Gtk.Application):
         header_right.append(tz_btn)
 
         now = datetime.datetime.now()
-        self.time_lbl = Gtk.Label(label=now.strftime("%H:%M:%S"), xalign=0)
+        self.time_lbl = Gtk.Label(label=now.strftime("%I:%M:%S %p"), xalign=0)
         self.time_lbl.add_css_class("omarchy-title")
         content.append(self.time_lbl)
 
@@ -57,7 +57,7 @@ class CalendarApp(Gtk.Application):
     def _tick(self) -> bool:
         now = datetime.datetime.now()
         if self.time_lbl is not None:
-            self.time_lbl.set_text(now.strftime("%H:%M:%S"))
+            self.time_lbl.set_text(now.strftime("%I:%M:%S %p"))
         if self.date_lbl is not None:
             self.date_lbl.set_text(now.strftime("%A, %B %d, %Y (W%V)"))
         return True
