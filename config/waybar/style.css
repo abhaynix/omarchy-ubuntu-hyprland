@@ -7,7 +7,7 @@
   border-radius: 0;
   min-height: 0;
   font-family: "JetBrainsMono Nerd Font", "omarchy", "JetBrains Mono", "FontAwesome", monospace;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 window#waybar {
@@ -25,7 +25,7 @@ window#waybar {
 
 #custom-omarchy {
   font-family: "omarchy", "JetBrainsMono Nerd Font", monospace;
-  font-size: 13px;
+  font-size: 14px;
   color: @foreground;
   padding: 0 10px 0 4px;
 }
@@ -74,7 +74,6 @@ window#waybar {
 #power-profiles-daemon,
 #battery,
 #custom-weather,
-#custom-screenrecording,
 #custom-voxtype,
 #custom-notifications,
 #custom-agents,

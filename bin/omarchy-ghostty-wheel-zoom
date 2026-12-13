@@ -1,0 +1,14 @@
+#!/bin/bash
+
+set -euo pipefail
+
+case "${1:-}" in
+  in) key=equal ;;
+  out) key=minus ;;
+  *) exit 2 ;;
+esac
+
+active_class=$(hyprctl activewindow -j 2>/dev/null | jq -r '.class // ""' 2>/dev/null || true)
+[[ ${active_class,,} == *ghostty* ]] || exit 0
+
+hyprctl dispatch sendshortcut "CTRL SHIFT, $key, activewindow" >/dev/null

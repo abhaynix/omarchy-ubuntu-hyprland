@@ -1,9 +1,11 @@
 configuration {
-    modi: "drun,run,window";
+    modi: "combi,drun,run,window,files";
+    combi-modes: "drun,run,files";
     show-icons: true;
     display-drun: "Apps";
     display-run: "Run";
     display-window: "Windows";
+    display-combi: "Search";
     drun-display-format: "{name}";
     font: "JetBrainsMono Nerd Font 11";
     terminal: "ghostty";

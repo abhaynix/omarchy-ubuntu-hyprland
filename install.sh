@@ -263,7 +263,9 @@ install_packages() {
   fi
 
   # Optional JetBrainsMono Nerd Font install if not already available
-  if ! fc-list : family 2>/dev/null | grep -qi 'JetBrainsMono Nerd Font'; then
+  if fc-list : family 2>/dev/null | grep -qi 'JetBrainsMono Nerd Font'; then
+    log "JetBrainsMono Nerd Font is already installed; skipping download."
+  else
     if [[ $DRY_RUN == true ]]; then
       log "[dry-run] Would download JetBrainsMono Nerd Font into $FONTS_DIR/JetBrainsMonoNerdFont"
     elif command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then

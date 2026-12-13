@@ -127,6 +127,9 @@ if [[ -x $OMARCHY_PATH/bin/omarchy-theme-set-icons ]]; then
 fi
 
 if [[ ${OMARCHY_THEME_HEADLESS:-} == "1" ]]; then
+  if [[ -n $chosen_bg ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-bg-apply" "$chosen_bg" || true
+  fi
   exit 0
 fi
 

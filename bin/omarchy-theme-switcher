@@ -9,6 +9,31 @@ USER_THEMES_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
 OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 CURRENT_THEME=$(cat "$STATE_DIR/current/theme.name" 2>/dev/null || true)
+ORIGINAL_THEME="$CURRENT_THEME"
+ORIGINAL_BACKGROUND=$(readlink -f "$STATE_DIR/current/background" 2>/dev/null || true)
+COMMITTED=false
+
+restore_theme() {
+  if [[ $COMMITTED == true || -z $ORIGINAL_THEME ]]; then
+    return 0
+  fi
+
+  local active original_background current_background
+  active=$(cat "$STATE_DIR/current/theme.name" 2>/dev/null || true)
+  if [[ $active != "$ORIGINAL_THEME" ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-set" "$ORIGINAL_THEME" >/dev/null 2>&1 || true
+  fi
+
+  original_background="$ORIGINAL_BACKGROUND"
+  if [[ $original_background == "$STATE_DIR/current/theme/"* ]]; then
+    original_background="$STATE_DIR/current/theme/${original_background#"$STATE_DIR/current/theme/"}"
+  fi
+  current_background=$(readlink -f "$STATE_DIR/current/background" 2>/dev/null || true)
+  if [[ -f $original_background && $current_background != "$original_background" ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-bg-set" "$original_background" >/dev/null 2>&1 || true
+  fi
+}
+trap restore_theme EXIT
 
 find_preview() {
   local folder="$1"
@@ -30,21 +55,58 @@ if (( ${#folders[@]} == 0 )); then
   exit 1
 fi
 
-active_row=0
-menu_input=""
-for i in "${!folders[@]}"; do
-  folder="${folders[$i]}"
-  label=$(sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$folder")
-  [[ $folder == "$CURRENT_THEME" ]] && active_row="$i"
-  if preview=$(find_preview "$folder"); then
-    menu_input+="${label}"$'\0icon\x1f'"${preview}"$'\n'
+print_menu() {
+  local folder label preview
+  for folder in "${folders[@]}"; do
+    label=$(sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$folder")
+    if preview=$(find_preview "$folder"); then
+      printf '%s\0icon\x1f%s\n' "$label" "$preview"
+    else
+      printf '%s\n' "$label"
+    fi
+  done
+}
+
+while true; do
+  active_row=0
+  for i in "${!folders[@]}"; do
+    [[ ${folders[$i]} == "$CURRENT_THEME" ]] && active_row="$i"
+  done
+
+  if chosen=$(print_menu | rofi -dmenu -i -no-custom -show-icons \
+    -selected-row "$active_row" -p "Theme" \
+    -mesg "Alt+Enter: preview · Enter: apply · Esc: cancel" \
+    -kb-custom-1 "Alt+Return"); then
+    rofi_status=0
   else
-    menu_input+="${label}"$'\n'
+    rofi_status=$?
   fi
+
+  selected=""
+  for folder in "${folders[@]}"; do
+    label=$(sed -E 's/(^|-)([a-z])/\1\u\2/g; s/-/ /g' <<<"$folder")
+    if [[ $label == "$chosen" ]]; then
+      selected="$folder"
+      break
+    fi
+  done
+
+  [[ -n $selected ]] || exit 0
+  if (( rofi_status == 10 )); then
+    if [[ $selected != "$CURRENT_THEME" ]]; then
+      "$OMARCHY_PATH/bin/omarchy-theme-set" "$selected"
+      CURRENT_THEME="$selected"
+    fi
+    continue
+  fi
+
+  if (( rofi_status == 0 )); then
+    if [[ $selected != "$CURRENT_THEME" ]]; then
+      "$OMARCHY_PATH/bin/omarchy-theme-set" "$selected"
+      CURRENT_THEME="$selected"
+    fi
+    COMMITTED=true
+    notify-send -u low "Omarchy Theme" "Applied $selected" 2>/dev/null || true
+  fi
+  exit 0
 done
-
-chosen=$(printf '%s' "$menu_input" | rofi -dmenu -i -show-icons -selected-row "$active_row" -p "Theme") || exit 0
-[[ -n $chosen ]] || exit 0
-
-"$OMARCHY_PATH/bin/omarchy-theme-set" "$chosen"
-notify-send -u low "Omarchy Theme" "Applied $chosen" 2>/dev/null || true

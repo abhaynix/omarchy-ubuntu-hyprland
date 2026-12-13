@@ -3,7 +3,7 @@
   "layer": "top",
   "position": "top",
   "spacing": 0,
-  "height": 26,
+  "height": 34,
   "modules-left": [
     "custom/omarchy",
     "hyprland/workspaces"
@@ -11,7 +11,6 @@
   "modules-center": [
     "clock",
     "custom/weather",
-    "custom/screenrecording",
     "custom/voxtype",
     "custom/dnd",
     "custom/notifications"
@@ -76,12 +75,6 @@
     "signal": 8,
     "on-click": "omarchy-toggle-dnd"
   },
-  "custom/screenrecording": {
-    "exec": "omarchy-screenrecord-status",
-    "return-type": "json",
-    "signal": 9,
-    "on-click": "omarchy-capture-screenrecording --stop-recording"
-  },
   "custom/voxtype": {
     "exec": "omarchy-voxtype-status",
     "return-type": "json",
@@ -103,7 +96,7 @@
     "on-click": "omarchy-popup-agents"
   },
   "tray": {
-    "icon-size": 14,
+    "icon-size": 16,
     "spacing": 10
   },
   "bluetooth": {

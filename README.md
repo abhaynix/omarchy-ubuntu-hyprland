@@ -46,7 +46,9 @@ Existing `~/.config/{hypr,waybar,mako,ghostty,rofi,swayosd,btop}` targets that d
 - `Super + Return`: Ghostty terminal (inherits focused cwd)
 - `Super + Space`: Omarchy Control Menu (Rofi)
 - `Super + Alt + Space`: App Launcher (`rofi -show drun`)
-- `Super + Ctrl + T`: Theme Switcher (live reload across Hyprland, Waybar, Mako, Rofi, Ghostty, SwayOSD, btop, GTK, and Papercraft SVG icons)
+- `Super + Alt + T`: Theme Switcher; press `Alt + Enter` to live preview, `Enter` to apply, or `Esc` to restore the current theme
+- `Super + Up/Down`: Volume up/down; `Super + Ctrl + Up/Down`: Focus up/down windows
+- `Ctrl + Scroll` in Ghostty: Zoom in/out; `Ctrl + Shift + =/-` also changes terminal text size
 - `Super + Shift + Alt + Space`: Icon Set Switcher (`papercraft`, `arcade`, `original`)
 - `Super + Ctrl + W`: Background Picker (`swaybg` / `mpvpaper`)
 - `Super + Ctrl + G`: Toggle Frosted Glass (`window-glassy` + CSS backdrop blur)

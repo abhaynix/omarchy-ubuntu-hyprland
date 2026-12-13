@@ -32,6 +32,11 @@ fi
 mkdir -p "$(dirname "$CURRENT_BACKGROUND_LINK")"
 ln -nsf "$BACKGROUND" "$CURRENT_BACKGROUND_LINK"
 
+# Do not let swaybg/mpvpaper inherit the theme lock. A wallpaper process can
+# outlive this script and otherwise block every later theme change.
+flock -u 9
+exec 9>&-
+
 if [[ -x $OMARCHY_PATH/bin/omarchy-theme-bg-apply ]]; then
   "$OMARCHY_PATH/bin/omarchy-theme-bg-apply" "$BACKGROUND" "$INTRO"
 else

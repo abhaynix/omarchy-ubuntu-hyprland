@@ -148,6 +148,11 @@ class ToastDeckWindow(Gtk.ApplicationWindow):
         self.toasts = [t for t in self.toasts if t["id"] != nid]
         self._render()
 
+    def invoke_action(self, entry: Dict[str, Any], action_key: str) -> None:
+        app = self.get_application()
+        if app is not None:
+            app.invoke_notification_action(entry, action_key)
+
     def clear_all(self) -> None:
         self.toasts.clear()
         self._render()
@@ -180,6 +185,13 @@ class ToastDeckWindow(Gtk.ApplicationWindow):
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             card.add_css_class("omarchy-card")
 
+            if any(action.get("key") == "default" for action in t.get("actions", [])):
+                click = Gtk.GestureClick()
+                click.set_button(1)
+                click.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
+                click.connect("pressed", lambda *_args, entry=t: self.invoke_action(entry, "default"))
+                card.add_controller(click)
+
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             app_lbl = Gtk.Label(label=t.get("app_name") or "Notification", xalign=0)
             app_lbl.add_css_class("omarchy-subtitle")
@@ -208,13 +220,28 @@ class ToastDeckWindow(Gtk.ApplicationWindow):
                 body_lbl.set_wrap(True)
                 card.append(body_lbl)
 
+            action_row = None
+            for action in t.get("actions", []):
+                key = action.get("key")
+                if not key or key == "default":
+                    continue
+                if action_row is None:
+                    action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                action_btn = Gtk.Button(label=action.get("label") or key)
+                action_btn.add_css_class("omarchy-btn")
+                action_btn.connect("clicked", lambda _b, entry=t, action_key=key: self.invoke_action(entry, action_key))
+                action_row.append(action_btn)
+
             if t.get("has_otp") and t.get("primary_code"):
-                act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if action_row is None:
+                    action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 copy_btn = Gtk.Button(label=f"󰆏 Copy Code ({len(t['primary_code'])} chars)")
                 copy_btn.add_css_class("omarchy-btn-accent")
                 copy_btn.connect("clicked", lambda _b, c=t["primary_code"], n=t["id"]: self._copy_and_dismiss(c, n))
-                act_row.append(copy_btn)
-                card.append(act_row)
+                action_row.append(copy_btn)
+
+            if action_row is not None:
+                card.append(action_row)
 
             self.root_box.append(card)
 
@@ -253,6 +280,25 @@ class NotifyDaemonApp(Gtk.Application):
             None,
             None,
         )
+
+    def invoke_notification_action(self, entry: Dict[str, Any], action_key: str) -> None:
+        if self.dbus_conn is not None:
+            self.dbus_conn.emit_signal(
+                None,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                GLib.Variant("(us)", (entry["id"], action_key)),
+            )
+            self.dbus_conn.emit_signal(
+                None,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "NotificationClosed",
+                GLib.Variant("(uu)", (entry["id"], 2)),
+            )
+        if self.deck is not None:
+            self.deck.remove_toast(entry["id"])
 
     def _handle_method_call(
         self,
@@ -293,6 +339,10 @@ class NotifyDaemonApp(Gtk.Application):
                 "has_otp": scan["has_otp"],
                 "primary_code": scan["primary_code"],
                 "urgency": urgency,
+                "actions": [
+                    {"key": str(actions[i]), "label": str(actions[i + 1])}
+                    for i in range(0, len(actions) - 1, 2)
+                ],
                 "read": False,
             }
             hist = load_history()

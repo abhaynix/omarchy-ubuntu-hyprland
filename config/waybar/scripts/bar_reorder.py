@@ -19,7 +19,7 @@ SECTIONS = ("modules-left", "modules-center", "modules-right")
 
 DEFAULT_LAYOUT: Dict[str, List[str]] = {
     "modules-left": ["custom/omarchy", "hyprland/workspaces"],
-    "modules-center": ["clock", "custom/weather", "custom/screenrecording", "custom/voxtype", "custom/dnd", "custom/notifications"],
+    "modules-center": ["clock", "custom/weather", "custom/voxtype", "custom/dnd", "custom/notifications"],
     "modules-right": [
         "custom/agents",
         "tray",
@@ -37,7 +37,6 @@ MODULE_LABELS: Dict[str, str] = {
     "hyprland/workspaces": "Workspaces",
     "clock": "Clock & Calendar",
     "custom/weather": "Weather",
-    "custom/screenrecording": "Screen Recording",
     "custom/voxtype": "Voice Dictation",
     "custom/dnd": "Do Not Disturb",
     "custom/notifications": "Notifications",
