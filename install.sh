@@ -97,6 +97,7 @@ UBUNTU_PACKAGES=(
   fastfetch
   btop
   nautilus
+  loupe
   curl
   unzip
   fonts-jetbrains-mono
@@ -786,6 +787,10 @@ main() {
   apply_initial_theme
 
   if [[ $DRY_RUN == false ]]; then
+    if command -v xdg-mime >/dev/null 2>&1; then
+      xdg-mime default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
+      xdg-mime default org.gnome.Loupe.desktop image/apng image/bmp image/gif image/jp2 image/jpeg image/png image/qoi image/tiff image/vnd.microsoft.icon image/webp image/x-dds image/x-exr image/x-portable-anymap image/x-portable-bitmap image/x-portable-graymap image/x-portable-pixmap image/x-tga image/x-win-bitmap image/x-xbitmap image/x-xpixmap image/svg+xml image/svg+xml-compressed image/avif image/heic image/jxl 2>/dev/null || true
+    fi
     verify_installation
     log "Done! Ensure $BIN_DIR is in your PATH and select 'Hyprland' at the display manager."
   else
