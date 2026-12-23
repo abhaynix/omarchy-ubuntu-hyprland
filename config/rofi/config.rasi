@@ -7,7 +7,7 @@ configuration {
     display-window: "Windows";
     display-combi: "Search";
     drun-display-format: "{name}";
-    font: "JetBrainsMono Nerd Font 11";
+    font: "JetBrainsMono Nerd Font 12";
     terminal: "ghostty";
     matching: "fuzzy";
     sort: true;

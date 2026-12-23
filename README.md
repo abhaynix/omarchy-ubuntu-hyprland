@@ -1,6 +1,12 @@
 # Omarchy Hyprland Port for Ubuntu 26.04.1 LTS
 
-Port of **Omarchy (`omarchy-src` v4.0.0.alpha)** desktop aesthetics, keybindings, Hyprland configuration, Ghostty terminal, and 24 built-in color themes adapted for **Ubuntu 26.04.1 LTS (Resolute Raccoon)** and **Hyprland 0.53.3**.
+Port of **Omarchy (`omacom/omarchy` `quattro` / `v4.6.2`)** desktop aesthetics, geometry, typography, compositor animations, keybindings, Ghostty terminal, and 24 built-in color themes adapted for **Ubuntu 26.04.1 LTS (Resolute Raccoon)** and **Hyprland 0.53.3**.
+
+> **UI/UX Parity Note (`v4.6.2`):** This port matches upstream compositor animations, `26px` bar height, `12px` base typography (`13px` icon font), `0px` sharp default radii, `1px` borders, exact glass blur (`size=4, passes=2, brightness=0.75, noise=0.01, vibrancy=0.35`) and corner toggle (`rounding=6, rounding_power=3`) values. Four Quickshell-only features cannot run identically in Waybar/Mako/Rofi:
+> 1. Native Quickshell bottom dock
+> 2. Popup `180ms/120ms` scale-fade transitions
+> 3. Toast `250ms/200ms` springless stack transitions
+> 4. `840ms` theme/wallpaper reveal fade
 
 ## What Was Adapted from `omarchy-src`
 
