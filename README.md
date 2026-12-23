@@ -7,6 +7,8 @@ Port of **Omarchy (`omacom/omarchy` `quattro` / `v4.6.2`)** desktop aesthetics, 
 > 2. Popup `180ms/120ms` scale-fade transitions
 > 3. Toast `250ms/200ms` springless stack transitions
 > 4. `840ms` theme/wallpaper reveal fade
+>
+> **Plugins (`plugins.omarchy.org`):** `bin/omarchy-plugin` manages installing, validating, enabling/disabling in `~/.config/omarchy/shell.json`, updating, and removing plugins. Plugins on `plugins.omarchy.org` are **QML plugins for Quickshell (`omarchy-shell`)** and cannot render inside Waybar/Mako/Rofi; Quickshell is not packaged in Ubuntu 26.04.1 LTS apt repos, so rendering QML plugins requires building/installing Quickshell separately.
 
 ## What Was Adapted from `omarchy-src`
 
