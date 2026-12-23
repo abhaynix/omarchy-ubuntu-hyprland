@@ -169,6 +169,7 @@ def run_gui() -> int:
                 pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), width, height, False)
                 tex = Gdk.Texture.new_for_pixbuf(pix)
                 pic = Gtk.Picture.new_for_paintable(tex)
+                pic.set_can_shrink(True)
                 pic.set_content_fit(Gtk.ContentFit.COVER)
                 pic.set_size_request(width, height)
                 return pic
@@ -219,11 +220,11 @@ def run_gui() -> int:
             .hero-bar {{
                 background-color: {theme.background};
                 border-bottom: 1px solid {theme.accent};
-                padding: 16px 24px;
+                padding: 10px 20px;
             }}
             .hero-title {{
                 color: {theme.foreground};
-                font-size: 22px;
+                font-size: 20px;
                 font-weight: 700;
             }}
             .hero-badge {{
@@ -243,7 +244,7 @@ def run_gui() -> int:
                 background-color: {theme.background};
                 border: 1px solid rgba(255, 255, 255, 0.16);
                 border-radius: 0px;
-                padding: 8px;
+                padding: 6px;
             }}
             .theme-card.selected {{
                 border: 1px solid {theme.accent};
@@ -280,7 +281,7 @@ def run_gui() -> int:
                 nxt = child.get_next_sibling()
                 self.hero_img_holder.remove(child)
                 child = nxt
-            img = make_picture(theme.wallpaper or theme.preview, theme.background, 320, 148)
+            img = make_picture(theme.wallpaper or theme.preview, theme.background, 240, 104)
             self.hero_img_holder.append(img)
 
             assert self.hero_name_lbl is not None
@@ -320,7 +321,15 @@ def run_gui() -> int:
             if 0 <= self.selected_idx < len(self.cards):
                 self.cards[self.selected_idx].remove_css_class("selected")
             self.selected_idx = new_idx
-            self.cards[self.selected_idx].add_css_class("selected")
+            card = self.cards[self.selected_idx]
+            card.add_css_class("selected")
+            if self.scroll is not None:
+                vadj = self.scroll.get_vadjustment()
+                alloc = card.get_allocation()
+                if alloc.y < vadj.get_value():
+                    vadj.set_value(alloc.y)
+                elif alloc.y + alloc.height > vadj.get_value() + vadj.get_page_size():
+                    vadj.set_value(alloc.y + alloc.height - vadj.get_page_size())
             self._refresh_hero()
 
         def _preview_current(self) -> None:
@@ -435,24 +444,28 @@ def run_gui() -> int:
             self.scroll = scroll
 
             grid = Gtk.Grid()
-            grid.set_column_spacing(12)
-            grid.set_row_spacing(12)
-            grid.set_margin_top(16)
-            grid.set_margin_bottom(16)
-            grid.set_margin_start(24)
-            grid.set_margin_end(24)
+            grid.set_column_spacing(10)
+            grid.set_row_spacing(10)
+            grid.set_margin_top(12)
+            grid.set_margin_bottom(12)
+            grid.set_margin_start(20)
+            grid.set_margin_end(20)
             grid.set_column_homogeneous(True)
+            grid.set_row_homogeneous(True)
+            grid.set_vexpand(True)
 
             self.cards = []
             for idx, theme in enumerate(themes):
-                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
                 card.add_css_class("theme-card")
                 if theme.name == original_theme:
                     card.add_css_class("active-theme")
                 if idx == self.selected_idx:
                     card.add_css_class("selected")
 
-                thumb = make_picture(theme.display_image, theme.background, 200, 108)
+                thumb = make_picture(theme.display_image, theme.background, 160, 96)
+                thumb.set_vexpand(True)
+                thumb.set_hexpand(True)
                 card.append(thumb)
 
                 name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
