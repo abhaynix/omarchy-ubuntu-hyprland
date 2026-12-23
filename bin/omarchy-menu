@@ -87,6 +87,20 @@ show_system() {
   esac
 }
 
+show_remove() {
+  local choice
+  choice=$(rofi_pick "Remove" \
+    "󰏖  Package (APT)" \
+    "󰏔  Snap" \
+    "  Flatpak") || return 0
+
+  case "$choice" in
+    *"Package"*) exec ghostty --class=org.omarchy.terminal --title="Remove Package" -e "$OMARCHY_PATH/bin/omarchy-pkg-remove" ;;
+    *"Snap"*) exec ghostty --class=org.omarchy.terminal --title="Remove Snap" -e "$OMARCHY_PATH/bin/omarchy-snap-remove" ;;
+    *"Flatpak"*) exec ghostty --class=org.omarchy.terminal --title="Remove Flatpak" -e "$OMARCHY_PATH/bin/omarchy-flatpak-remove" ;;
+  esac
+}
+
 show_root() {
   local choice
   choice=$(rofi_pick "Omarchy" \
@@ -97,6 +111,7 @@ show_root() {
     "󰏘  Appearance" \
     "󱓞  Capture" \
     "󰔎  Trigger" \
+    "󰆴  Remove" \
     "  Keybindings" \
     "  Lock Screen" \
     "󰒲  Suspend" \
@@ -111,6 +126,7 @@ show_root() {
     *"Appearance") show_appearance ;;
     *"Capture") show_capture ;;
     *"Trigger") show_trigger ;;
+    *"Remove") show_remove ;;
     *"Keybindings") exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
     *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
     *"Suspend"*) exec systemctl suspend ;;
@@ -124,6 +140,7 @@ case "${1:-root}" in
   appearance | style) show_appearance ;;
   capture) show_capture ;;
   trigger | toggle) show_trigger ;;
+  remove) show_remove ;;
   system | power) show_system ;;
   learn | keybindings) exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
   *) show_root ;;
