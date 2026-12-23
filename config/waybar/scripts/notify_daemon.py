@@ -57,6 +57,12 @@ DBUS_INTROSPECTION_XML = """
       <arg type="s" name="action_key"/>
     </signal>
   </interface>
+  <interface name="org.omarchy.Notifications">
+    <method name="DismissLatest"/>
+    <method name="DismissAll"/>
+    <method name="ClearDeck"/>
+    <method name="InvokeLatest"/>
+  </interface>
 </node>
 """
 
@@ -280,6 +286,71 @@ class NotifyDaemonApp(Gtk.Application):
             None,
             None,
         )
+        conn.register_object(
+            "/org/omarchy/Notifications",
+            self.node_info.interfaces[1],
+            self._handle_method_call,
+            None,
+            None,
+        )
+
+    @staticmethod
+    def _mark_read(nid: int) -> None:
+        items = load_history()
+        changed = False
+        for item in items:
+            if item.get("id") == nid and not item.get("read"):
+                item["read"] = True
+                changed = True
+        if changed:
+            save_history(items)
+            signal_waybar()
+
+    def _handle_control_method(self, method: str, invocation: Gio.DBusMethodInvocation) -> None:
+        deck = self.deck
+        if method == "ClearDeck":
+            if deck is not None:
+                deck.clear_all()
+            invocation.return_value(None)
+            return
+        if method == "DismissLatest":
+            if deck is not None and deck.toasts:
+                nid = deck.toasts[0]["id"]
+                deck.remove_toast(nid)
+                self._mark_read(nid)
+            invocation.return_value(None)
+            return
+        if method == "DismissAll":
+            if deck is not None:
+                deck.clear_all()
+            items = load_history()
+            if any(not item.get("read") for item in items):
+                for item in items:
+                    item["read"] = True
+                save_history(items)
+                signal_waybar()
+            invocation.return_value(None)
+            return
+        if method == "InvokeLatest":
+            entry = deck.toasts[0] if deck is not None and deck.toasts else None
+            if entry is None:
+                hist = load_history()
+                if hist:
+                    entry = hist[0]
+            if entry is not None:
+                actions = entry.get("actions", [])
+                key = next((a.get("key") for a in actions if a.get("key") == "default"), None)
+                if key is None and actions:
+                    key = actions[0].get("key")
+                if key:
+                    self.invoke_notification_action(entry, key)
+                elif deck is not None and deck.toasts:
+                    deck.remove_toast(entry["id"])
+            invocation.return_value(None)
+            return
+        invocation.return_error_literal(
+            "org.freedesktop.DBus.Error.UnknownMethod", f"Unknown control method: {method}"
+        )
 
     def invoke_notification_action(self, entry: Dict[str, Any], action_key: str) -> None:
         if self.dbus_conn is not None:
@@ -310,6 +381,9 @@ class NotifyDaemonApp(Gtk.Application):
         params: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
+        if _iface == "org.omarchy.Notifications":
+            self._handle_control_method(method, invocation)
+            return
         if method == "GetCapabilities":
             invocation.return_value(GLib.Variant("(as)", (["body", "body-markup", "actions", "persistence"],)))
         elif method == "GetServerInformation":

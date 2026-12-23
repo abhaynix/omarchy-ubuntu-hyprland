@@ -45,6 +45,8 @@ UBUNTU_PACKAGES=(
   waybar
   mako-notifier
   ghostty
+  fish
+  starship
   rofi
   swaybg
   hyprlock
@@ -115,7 +117,7 @@ Options:
   --region <global|cn>    Regional web-app binding pack (default: global)
   --jis                   Enable Japanese (JIS) keyboard binding overrides
   --no-jis                Disable Japanese (JIS) keyboard binding overrides
-  --gpu <nvidia|hybrid>   GPU routing mode when NVIDIA dGPU is present (default: nvidia)
+  --gpu <nvidia|hybrid>   GPU routing mode when NVIDIA dGPU is present (default: hybrid)
   --skip-packages         Skip apt-get, mpvpaper build, and Nerd Font download
   --dry-run               Print actions without modifying the system
   --verify-only           Run verification checks against the current installation
@@ -242,7 +244,7 @@ sync_gpu_dri_symlinks() {
   local intel_link="$CONFIG_DIR/hypr/dri-intel"
   rm -f "$nvidia_link" "$intel_link"
 
-  if [[ $HAS_NVIDIA == true && ( $GPU_MODE == "nvidia" || $NVIDIA_IS_DISPLAY == true ) && -n $NVIDIA_CARD_PATH && $CONFIG_DIR != *:* ]]; then
+  if [[ $HAS_NVIDIA == true && ( $GPU_MODE == "nvidia" || $GPU_MODE == "hybrid" || $NVIDIA_IS_DISPLAY == true ) && -n $NVIDIA_CARD_PATH && $CONFIG_DIR != *:* ]]; then
     ln -sfn "$NVIDIA_CARD_PATH" "$nvidia_link"
     if [[ $HAS_INTEL == true && -n $INTEL_CARD_PATH ]]; then
       ln -sfn "$INTEL_CARD_PATH" "$intel_link"
@@ -262,13 +264,25 @@ EOF
       printf 'env = NVD_BACKEND,egl\n'
     fi
 
-    if [[ $GPU_MODE == "nvidia" || $NVIDIA_IS_DISPLAY == true ]]; then
+    if [[ $GPU_MODE == "hybrid" && $HAS_INTEL == true && $NVIDIA_IS_DISPLAY == false ]]; then
+      if [[ -n $NVIDIA_CARD_PATH && -n $INTEL_CARD_PATH ]]; then
+        local nvidia_aq_path intel_aq_path
+        nvidia_aq_path=$(resolve_aq_drm_path "$NVIDIA_CARD_PATH" "$CONFIG_DIR/hypr/dri-nvidia")
+        intel_aq_path=$(resolve_aq_drm_path "$INTEL_CARD_PATH" "$CONFIG_DIR/hypr/dri-intel")
+        printf '# Hybrid Intel + NVIDIA: Intel drives the compositor and eDP; NVIDIA remains available for explicit offload\n'
+        printf '# Colon-free symlinks prevent Aquamarine from splitting /dev/dri/by-path/pci-* on ":"\n'
+        printf 'env = AQ_DRM_DEVICES,%s:%s\n' "$intel_aq_path" "$nvidia_aq_path"
+        printf '# Disable explicit fences for hybrid multi-GPU scanouts.\n'
+        printf 'env = AQ_MGPU_NO_EXPLICIT,1\n'
+      fi
+      printf '# Keep GLX, Vulkan, and VA-API driver selection unset globally; select NVIDIA per application when needed.\n'
+    elif [[ $GPU_MODE == "nvidia" || $NVIDIA_IS_DISPLAY == true || $HAS_INTEL == false ]]; then
       if [[ -n $NVIDIA_CARD_PATH ]]; then
         local nvidia_aq_path intel_aq_path
         nvidia_aq_path=$(resolve_aq_drm_path "$NVIDIA_CARD_PATH" "$CONFIG_DIR/hypr/dri-nvidia")
         if [[ $HAS_INTEL == true && -n $INTEL_CARD_PATH ]]; then
           intel_aq_path=$(resolve_aq_drm_path "$INTEL_CARD_PATH" "$CONFIG_DIR/hypr/dri-intel")
-          printf '# Primary compositor/rendering on NVIDIA dGPU; keep Intel secondary for eDP-1 scanout\n'
+          printf '# NVIDIA primary; keep Intel secondary for eDP-1 scanout\n'
           printf '# Colon-free symlinks prevent Aquamarine from splitting /dev/dri/by-path/pci-* on ":"\n'
           printf 'env = AQ_DRM_DEVICES,%s:%s\n' "$nvidia_aq_path" "$intel_aq_path"
         else
@@ -339,6 +353,41 @@ install_nerd_font() {
   rm -f "$tmp_zip"
 }
 
+install_apple_cursor() {
+  local icons_dir="${XDG_DATA_HOME:-$TARGET_HOME/.local/share}/icons"
+
+  if [[ ! -d $icons_dir/macOS/cursors ]]; then
+    if [[ $DRY_RUN == true ]]; then
+      log "[dry-run] Would download ful1e5/apple_cursor (macOS) into $icons_dir/macOS"
+      return 0
+    fi
+
+    if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+      log "Installing Apple (macOS) cursor theme into $icons_dir..."
+      local tmp_tar
+      tmp_tar=$(mktemp --suffix=.tar.xz)
+      if curl -fsSL --connect-timeout 10 --max-time 60 \
+        "https://github.com/ful1e5/apple_cursor/releases/latest/download/macOS.tar.xz" \
+        -o "$tmp_tar"; then
+        mkdir -p "$icons_dir"
+        tar -xJf "$tmp_tar" -C "$icons_dir" || warn "Failed to extract macOS.tar.xz"
+      else
+        warn "Could not download ful1e5/apple_cursor (offline?); cursor will fall back to system default."
+      fi
+      rm -f "$tmp_tar"
+    fi
+  fi
+
+  if [[ $DRY_RUN == false && -d $icons_dir/macOS ]]; then
+    mkdir -p "$icons_dir/default" "$TARGET_HOME/.icons"
+    printf '[Icon Theme]\nInherits=macOS\n' > "$icons_dir/default/index.theme"
+    ln -sfn "$icons_dir/macOS" "$TARGET_HOME/.icons/macOS"
+    ln -sfn "$icons_dir/default" "$TARGET_HOME/.icons/default"
+    [[ -d $icons_dir/macOS-White ]] && ln -sfn "$icons_dir/macOS-White" "$TARGET_HOME/.icons/macOS-White"
+    fix_user_ownership "$icons_dir" "$TARGET_HOME/.icons"
+  fi
+}
+
 install_mpvpaper() {
   command -v mpvpaper >/dev/null 2>&1 && return 0
 
@@ -391,6 +440,7 @@ install_packages() {
   fi
 
   install_nerd_font
+  install_apple_cursor
   install_mpvpaper
 }
 
@@ -465,12 +515,17 @@ sync_file() {
 
 deploy_files() {
   local app
-  local apps=(hypr waybar mako ghostty rofi swayosd btop)
+  local apps=(hypr waybar mako ghostty fish rofi swayosd btop)
 
   for app in "${apps[@]}"; do
     backup_if_needed "$REPO_DIR/config/$app" "$CONFIG_DIR/$app"
     sync_dir "$REPO_DIR/config/$app" "$CONFIG_DIR/$app"
   done
+
+  if [[ -f $REPO_DIR/config/starship.toml ]]; then
+    backup_if_needed "$REPO_DIR/config/starship.toml" "$CONFIG_DIR/starship.toml"
+    sync_file "$REPO_DIR/config/starship.toml" "$CONFIG_DIR/starship.toml"
+  fi
 
   backup_if_needed \
     "$REPO_DIR/config/xdg-desktop-portal/hyprland-portals.conf" \
@@ -538,14 +593,33 @@ deploy_files() {
     log "[dry-run] Would symlink bin/omarchy-* into $BIN_DIR"
   else
     mkdir -p "$DATA_DIR" "$BIN_DIR" "$FONTS_DIR"
-    rm -rf "$DATA_DIR/themes" "$DATA_DIR/templates" "$DATA_DIR/toggles" "$DATA_DIR/icons" "$DATA_DIR/assets" "$DATA_DIR/bin"
+    rm -rf "$DATA_DIR/themes" "$DATA_DIR/templates" "$DATA_DIR/toggles" "$DATA_DIR/icons" "$DATA_DIR/assets" "$DATA_DIR/bin" "$DATA_DIR/default"
     cp -a "$REPO_DIR/themes" "$DATA_DIR/themes"
     cp -a "$REPO_DIR/templates" "$DATA_DIR/templates"
     cp -a "$REPO_DIR/toggles" "$DATA_DIR/toggles"
     [[ -d $REPO_DIR/icons ]] && cp -a "$REPO_DIR/icons" "$DATA_DIR/icons"
     [[ -d $REPO_DIR/assets ]] && cp -a "$REPO_DIR/assets" "$DATA_DIR/assets"
+    [[ -d $REPO_DIR/default ]] && cp -a "$REPO_DIR/default" "$DATA_DIR/default"
     cp -a "$REPO_DIR/bin" "$DATA_DIR/bin"
     chmod +x "$DATA_DIR"/bin/*
+
+    # Wire Omarchy bash environment (prompt, aliases, functions, inputrc) into ~/.bashrc once
+    if [[ -f $DATA_DIR/default/bash/rc ]]; then
+      local bashrc="$TARGET_HOME/.bashrc"
+      touch "$bashrc"
+      if ! grep -qF '# >>> omarchy-ubuntu bash >>>' "$bashrc"; then
+        cat >> "$bashrc" <<'EOF'
+
+# >>> omarchy-ubuntu bash >>>
+if [[ -f "$HOME/.local/share/omarchy-ubuntu/default/bash/rc" ]]; then
+  export OMARCHY_PATH="$HOME/.local/share/omarchy-ubuntu"
+  source "$OMARCHY_PATH/default/bash/rc"
+fi
+# <<< omarchy-ubuntu bash <<<
+EOF
+      fi
+      fix_user_ownership "$bashrc"
+    fi
 
     local script name
     for script in "$DATA_DIR"/bin/*; do
@@ -753,7 +827,7 @@ verify_installation() {
   fi
 
   # Check runtime tools
-  local tools=(Hyprland hyprctl waybar mako makoctl ghostty rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
+  local tools=(Hyprland hyprctl waybar mako makoctl ghostty fish nautilus rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
   local missing_tools=() t
   for t in "${tools[@]}"; do
     command -v "$t" >/dev/null 2>&1 || missing_tools+=("$t")
@@ -774,6 +848,74 @@ verify_installation() {
   return 0
 }
 
+configure_gtk_cursor() {
+  local ini
+  for ini in "$CONFIG_DIR/gtk-3.0/settings.ini" "$CONFIG_DIR/gtk-4.0/settings.ini"; do
+    mkdir -p "$(dirname "$ini")"
+    if [[ ! -f $ini ]]; then
+      printf '[Settings]\ngtk-cursor-theme-name=macOS\ngtk-cursor-theme-size=24\n' > "$ini"
+      continue
+    fi
+    if grep -q '^gtk-cursor-theme-name=' "$ini"; then
+      sed -i 's/^gtk-cursor-theme-name=.*/gtk-cursor-theme-name=macOS/' "$ini"
+    else
+      printf 'gtk-cursor-theme-name=macOS\n' >> "$ini"
+    fi
+    if grep -q '^gtk-cursor-theme-size=' "$ini"; then
+      sed -i 's/^gtk-cursor-theme-size=.*/gtk-cursor-theme-size=24/' "$ini"
+    else
+      printf 'gtk-cursor-theme-size=24\n' >> "$ini"
+    fi
+  done
+  fix_user_ownership "$CONFIG_DIR/gtk-3.0" "$CONFIG_DIR/gtk-4.0"
+}
+
+configure_desktop_defaults() {
+  configure_gtk_cursor
+
+  if command -v gsettings >/dev/null 2>&1; then
+    local gsettings_cmd=(gsettings)
+    if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
+      gsettings_cmd=(sudo -u "$TARGET_USER" gsettings)
+    fi
+    "${gsettings_cmd[@]}" set org.gnome.desktop.interface cursor-theme 'macOS' 2>/dev/null || true
+    "${gsettings_cmd[@]}" set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
+    "${gsettings_cmd[@]}" set org.gnome.desktop.peripherals.touchpad natural-scroll false 2>/dev/null || true
+    "${gsettings_cmd[@]}" set org.gnome.desktop.peripherals.mouse natural-scroll false 2>/dev/null || true
+  fi
+
+  if command -v xdg-mime >/dev/null 2>&1; then
+    local xdg_cmd=(xdg-mime)
+    if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
+      xdg_cmd=(sudo -u "$TARGET_USER" HOME="$TARGET_HOME" xdg-mime)
+    fi
+    "${xdg_cmd[@]}" default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
+    "${xdg_cmd[@]}" default org.gnome.Loupe.desktop image/apng image/bmp image/gif image/jp2 image/jpeg image/png image/qoi image/tiff image/vnd.microsoft.icon image/webp image/x-dds image/x-exr image/x-portable-anymap image/x-portable-bitmap image/x-portable-graymap image/x-portable-pixmap image/x-tga image/x-win-bitmap image/x-xbitmap image/x-xpixmap image/svg+xml image/svg+xml-compressed image/avif image/heic image/jxl 2>/dev/null || true
+  fi
+
+  # Enable Bluetooth service cleanly without failing non-interactively
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files bluetooth.service >/dev/null 2>&1; then
+    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+      systemctl enable --now bluetooth.service >/dev/null 2>&1 || true
+    elif ! systemctl is-enabled --quiet bluetooth.service 2>/dev/null; then
+      warn "bluetooth.service is not enabled; run 'sudo systemctl enable --now bluetooth.service' to enable Bluetooth."
+    fi
+  fi
+
+  # Refresh font & icon caches for app launchers (dpkg/Snap/Flatpak)
+  if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f "$FONTS_DIR" >/dev/null 2>&1 || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    local icon_dir
+    for icon_dir in "$TARGET_HOME/.local/share/icons/hicolor" /usr/share/icons/hicolor; do
+      if [[ -d $icon_dir && -w $icon_dir ]]; then
+        gtk-update-icon-cache -f -t "$icon_dir" >/dev/null 2>&1 || true
+      fi
+    done
+  fi
+}
+
 main() {
   check_system_preflight
 
@@ -787,10 +929,7 @@ main() {
   apply_initial_theme
 
   if [[ $DRY_RUN == false ]]; then
-    if command -v xdg-mime >/dev/null 2>&1; then
-      xdg-mime default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
-      xdg-mime default org.gnome.Loupe.desktop image/apng image/bmp image/gif image/jp2 image/jpeg image/png image/qoi image/tiff image/vnd.microsoft.icon image/webp image/x-dds image/x-exr image/x-portable-anymap image/x-portable-bitmap image/x-portable-graymap image/x-portable-pixmap image/x-tga image/x-win-bitmap image/x-xbitmap image/x-xpixmap image/svg+xml image/svg+xml-compressed image/avif image/heic image/jxl 2>/dev/null || true
-    fi
+    configure_desktop_defaults
     verify_installation
     log "Done! Ensure $BIN_DIR is in your PATH and select 'Hyprland' at the display manager."
   else

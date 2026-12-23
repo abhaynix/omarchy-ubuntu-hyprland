@@ -57,6 +57,12 @@ window#waybar {
   opacity: 1.0;
 }
 
+#window {
+  margin: 0 8px;
+  color: @foreground;
+  opacity: 0.85;
+}
+
 #clock {
   margin: 0 6px;
   padding: 0 6px;
@@ -73,13 +79,23 @@ window#waybar {
 #pulseaudio,
 #power-profiles-daemon,
 #battery,
+#mpris,
 #custom-weather,
+#custom-reminders,
 #custom-voxtype,
 #custom-notifications,
 #custom-agents,
 #custom-power {
   min-width: 12px;
   margin: 0 7.5px;
+}
+
+#custom-reminders.active {
+  color: @accent;
+}
+
+#mpris.paused {
+  opacity: 0.65;
 }
 
 #custom-notifications.unread {

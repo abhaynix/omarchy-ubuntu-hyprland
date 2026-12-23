@@ -91,29 +91,31 @@ show_root() {
   local choice
   choice=$(rofi_pick "Omarchy" \
     "󰀻  Apps" \
+    "󰸌  Theme Switcher" \
+    "󰤨  Wi-Fi" \
+    "󰂯  Bluetooth" \
     "󰏘  Appearance" \
     "󱓞  Capture" \
     "󰔎  Trigger" \
     "  Keybindings" \
-    "  Audio / Network / Bluetooth" \
-    "  System") || return 0
+    "  Lock Screen" \
+    "󰒲  Suspend" \
+    "󰜉  Reboot" \
+    "  Shutdown") || return 0
 
   case "$choice" in
     *"Apps") exec rofi -show drun ;;
+    *"Theme Switcher") exec "$OMARCHY_PATH/bin/omarchy-theme-switcher" ;;
+    *"Wi-Fi") exec "$OMARCHY_PATH/bin/omarchy-menu-wifi" ;;
+    *"Bluetooth") exec "$OMARCHY_PATH/bin/omarchy-menu-bluetooth" ;;
     *"Appearance") show_appearance ;;
     *"Capture") show_capture ;;
     *"Trigger") show_trigger ;;
     *"Keybindings") exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
-    *"Audio / Network"*)
-      local sub
-      sub=$(rofi_pick "Settings" "  Audio (pavucontrol)" "󰂯  Bluetooth (blueman)" "󰛳  Network (nm-connection-editor)") || return 0
-      case "$sub" in
-        *"Audio"*) exec pavucontrol ;;
-        *"Bluetooth"*) exec blueman-manager ;;
-        *"Network"*) exec nm-connection-editor ;;
-      esac
-      ;;
-    *"System") show_system ;;
+    *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
+    *"Suspend"*) exec systemctl suspend ;;
+    *"Reboot"*) exec systemctl reboot ;;
+    *"Shutdown"*) exec systemctl poweroff ;;
   esac
 }
 

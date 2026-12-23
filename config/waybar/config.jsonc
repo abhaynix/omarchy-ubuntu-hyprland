@@ -6,11 +6,14 @@
   "height": 34,
   "modules-left": [
     "custom/omarchy",
-    "hyprland/workspaces"
+    "hyprland/workspaces",
+    "hyprland/window"
   ],
   "modules-center": [
+    "mpris",
     "clock",
     "custom/weather",
+    "custom/reminders",
     "custom/voxtype",
     "custom/dnd",
     "custom/notifications"
@@ -19,7 +22,7 @@
     "custom/agents",
     "tray",
     "bluetooth",
-    "network",
+    "custom/network",
     "pulseaudio",
     "power-profiles-daemon",
     "battery",
@@ -28,7 +31,7 @@
   "custom/omarchy": {
     "format": "\ue900",
     "tooltip": true,
-    "tooltip-format": "Omarchy Menu (Super + Space)\nRight-click: Terminal\nMiddle-click: Reorder Bar",
+    "tooltip-format": "Omarchy System Menu (Super + Alt + Space)\nRight-click: Terminal\nMiddle-click: Reorder Bar",
     "on-click": "omarchy-menu",
     "on-click-right": "omarchy-launch-terminal",
     "on-click-middle": "omarchy-bar-reorder"
@@ -52,6 +55,15 @@
     },
     "persistent-workspaces": {
       "*": 5
+    }
+  },
+  "hyprland/window": {
+    "format": "{title}",
+    "max-length": 42,
+    "separate-outputs": true,
+    "rewrite": {
+      "(.*) — Mozilla Firefox": "Firefox: $1",
+      "(.*) - Google Chrome": "Chrome: $1"
     }
   },
   "clock": {
@@ -87,7 +99,28 @@
     "interval": 10,
     "signal": 11,
     "on-click": "omarchy-notify-history",
-    "on-click-right": "omarchy-toggle-dnd"
+    "on-click-right": "omarchy-toggle-dnd",
+    "on-click-middle": "omarchy-notify-ctl dismiss-all"
+  },
+  "mpris": {
+    "format": "{status_icon} {dynamic}",
+    "format-paused": "{status_icon} <i>{dynamic}</i>",
+    "dynamic-len": 20,
+    "status-icons": {
+      "playing": "󰐊",
+      "paused": "󰏤"
+    },
+    "on-click": "playerctl play-pause",
+    "on-click-right": "playerctl next",
+    "on-click-middle": "playerctl previous"
+  },
+  "custom/reminders": {
+    "exec": "omarchy-reminders --json",
+    "return-type": "json",
+    "interval": 30,
+    "signal": 12,
+    "on-click": "omarchy-reminders",
+    "on-click-right": "omarchy-reminders --add"
   },
   "custom/agents": {
     "exec": "omarchy-popup-agents --json",
@@ -102,23 +135,21 @@
   "bluetooth": {
     "format": "󰂯",
     "format-disabled": "󰂲",
-    "format-connected": "󰂱",
+    "format-connected": "󰂱 {num_connections}",
     "tooltip-format": "Bluetooth: {controller_alias}\n{num_connections} connected",
     "tooltip-format-connected": "{device_enumerate}",
     "tooltip-format-enumerate-connected": "{device_alias}\t{device_address}",
-    "on-click": "blueman-manager"
+    "tooltip-format-enumerate-connected-battery": "{device_alias}\t{device_address}\t{device_battery_percentage}%",
+    "on-click": "omarchy-menu-bluetooth",
+    "on-click-right": "blueman-manager"
   },
-  "network": {
-    "format-icons": ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"],
-    "format": "{icon}",
-    "format-wifi": "{icon}",
-    "format-ethernet": "󰀂",
-    "format-disconnected": "󰤮",
-    "tooltip-format-wifi": "{essid} ({frequency} GHz)\nSignal: {signalStrength}%\nIP: {ipaddr}",
-    "tooltip-format-ethernet": "{ifname}: {ipaddr}",
-    "tooltip-format-disconnected": "Disconnected",
+  "custom/network": {
+    "exec": "omarchy-network-status",
+    "return-type": "json",
     "interval": 5,
-    "on-click": "nm-connection-editor"
+    "signal": 14,
+    "on-click": "omarchy-menu-wifi",
+    "on-click-right": "nm-connection-editor"
   },
   "pulseaudio": {
     "format": "{icon}",
@@ -129,13 +160,15 @@
     },
     "scroll-step": 5,
     "tooltip-format": "Volume: {volume}%",
-    "on-click": "pavucontrol",
+    "on-click": "omarchy-popup-control --audio",
+    "on-click-middle": "pavucontrol",
     "on-click-right": "omarchy-audio-output-volume mute-toggle"
   },
   "power-profiles-daemon": {
     "format": "{icon}",
     "tooltip-format": "Power profile: {profile}",
     "tooltip": true,
+    "on-click": "omarchy-popup-control --power",
     "format-icons": {
       "default": "",
       "performance": "",
@@ -145,14 +178,14 @@
   },
   "battery": {
     "format": "{capacity}% {icon}",
-    "format-discharging": "{icon}",
-    "format-charging": "{icon}",
-    "format-plugged": "",
+    "format-discharging": "{capacity}% {icon}",
+    "format-charging": "{capacity}% {icon}",
+    "format-plugged": "{capacity}% ",
     "format-icons": {
       "charging": ["󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"],
       "default": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
     },
-    "format-full": "󰂅",
+    "format-full": "{capacity}% 󰂅",
     "tooltip-format-discharging": "{power:>1.0f}W↓ {capacity}% ({time})",
     "tooltip-format-charging": "{power:>1.0f}W↑ {capacity}% ({time})",
     "interval": 10,

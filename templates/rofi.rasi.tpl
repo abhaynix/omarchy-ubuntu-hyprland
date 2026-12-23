@@ -21,7 +21,7 @@ window {
     width:            540px;
     border:           2px;
     border-color:     @border-col;
-    border-radius:    0px;
+    border-radius:    10px;
     background-color: @bg-col;
     padding:          14px;
 }
@@ -36,7 +36,7 @@ inputbar {
     padding:          8px 10px;
     border:           1px;
     border-color:     @fg-muted;
-    border-radius:    0px;
+    border-radius:    6px;
     background-color: @bg-alt;
     children:         [ "prompt", "entry" ];
 }
@@ -68,7 +68,7 @@ element {
     padding:          7px 10px;
     spacing:          10px;
     border:           0px;
-    border-radius:    0px;
+    border-radius:    6px;
     background-color: transparent;
     text-color:       @fg-col;
     cursor:           pointer;
@@ -95,7 +95,7 @@ element alternate.urgent {
 element selected.normal {
     background-color: @sel-bg;
     text-color:       @accent-col;
-    border:           0px 0px 0px 3px;
+    border:           0px 0px 0px 2px;
     border-color:     @accent-col;
 }
 

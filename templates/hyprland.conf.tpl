@@ -11,3 +11,10 @@ group {
     col.border_active = $activeBorderColor
     col.border_inactive = $inactiveBorderColor
 }
+
+plugin {
+    hyprbars {
+        bar_color = rgb({{ background_strip }})
+        col.text = rgb({{ foreground_strip }})
+    }
+}

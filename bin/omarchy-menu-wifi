@@ -1,0 +1,228 @@
+#!/bin/bash
+
+# Themed nmcli Wi-Fi menu using rofi (or impala TUI if installed and requested with --tui).
+# Features: signal strength icons, lock status, connect/password prompt, disconnect, forget, rescan, radio toggle.
+
+set -euo pipefail
+
+if command -v impala >/dev/null 2>&1 && [[ ${1:-} != "--menu" ]]; then
+  exec ghostty --class=org.omarchy.impala -e impala
+fi
+
+if ! command -v nmcli >/dev/null 2>&1; then
+  notify-send -u critical "Wi-Fi" "nmcli (NetworkManager) is not installed." 2>/dev/null || true
+  exit 1
+fi
+
+signal_icon() {
+  local sig="${1:-0}"
+  if (( sig >= 80 )); then
+    printf "󰤨"
+  elif (( sig >= 60 )); then
+    printf "󰤥"
+  elif (( sig >= 40 )); then
+    printf "󰤢"
+  elif (( sig >= 20 )); then
+    printf "󰤟"
+  else
+    printf "󰤯"
+  fi
+}
+
+rofi_pick() {
+  local prompt="$1"
+  shift
+  printf '%s\n' "$@" | rofi -dmenu -i -p "$prompt"
+}
+
+rofi_password() {
+  local ssid="$1"
+  rofi -dmenu -password -lines 0 -p "Password ($ssid)"
+}
+
+refresh_bar() {
+  pkill -RTMIN+14 -x waybar >/dev/null 2>&1 || true
+}
+
+airplane_toggle() {
+  local radios
+  radios=$(nmcli -t -f WIFI,WWAN radio 2>/dev/null || true)
+  if [[ $radios == *enabled* ]]; then
+    nmcli radio all off >/dev/null 2>&1 || true
+    notify-send "Wi-Fi" "Airplane mode enabled" 2>/dev/null || true
+  else
+    nmcli radio all on >/dev/null 2>&1 || true
+    notify-send "Wi-Fi" "Airplane mode disabled" 2>/dev/null || true
+  fi
+  refresh_bar
+}
+
+wifi_enabled=$(nmcli -t radio wifi 2>/dev/null || echo "disabled")
+
+if [[ $wifi_enabled != "enabled" ]]; then
+  choice=$(rofi_pick "Wi-Fi (Off)" \
+    "󰤨  Enable Wi-Fi" \
+    "󰤮  Toggle Airplane Mode" \
+    "󰛳  Connection Editor (nm-connection-editor)") || exit 0
+  case "$choice" in
+    *"Enable Wi-Fi"*)
+      nmcli radio wifi on
+      notify-send "Wi-Fi" "Wi-Fi enabled" 2>/dev/null || true
+      refresh_bar
+      ;;
+    *"Airplane Mode"*) airplane_toggle ;;
+    *"Connection Editor"*)
+      exec nm-connection-editor
+      ;;
+  esac
+  exit 0
+fi
+
+# Collect saved Wi-Fi connection names
+mapfile -t saved_ssids < <(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2 == "802-11-wireless" { print $1 }')
+
+is_saved() {
+  local target="$1"
+  local s
+  for s in "${saved_ssids[@]}"; do
+    [[ $s == "$target" ]] && return 0
+  done
+  return 1
+}
+
+# Build menu entries
+menu_items=(
+  "󰤮  Disable Wi-Fi"
+  "󰤮  Toggle Airplane Mode"
+  "󰑓  Rescan Networks"
+)
+
+declare -A entry_ssid=()
+declare -A entry_sec=()
+declare -A entry_active=()
+declare -A seen_ssid=()
+
+while IFS= read -r line; do
+  [[ -z $line ]] && continue
+  # Escape-safe split: IN-USE:SIGNAL:SECURITY:SSID (SSID last so colons in SSID are preserved)
+  in_use="${line%%:*}"
+  rest="${line#*:}"
+  sig="${rest%%:*}"
+  rest="${rest#*:}"
+  sec="${rest%%:*}"
+  ssid="${rest#*:}"
+  # Unescape nmcli \-style colons
+  ssid="${ssid//\\:/:}"
+  [[ -z $ssid ]] && continue
+  [[ -n ${seen_ssid["$ssid"]+x} ]] && continue
+  seen_ssid["$ssid"]=1
+
+  icon="$(signal_icon "$sig")"
+  lock=""
+  if [[ -n $sec && $sec != "--" ]]; then
+    lock=" 󰡌"
+  fi
+  status=""
+  if [[ $in_use == "*" ]]; then
+    status=" [connected]"
+  elif is_saved "$ssid"; then
+    status=" [saved]"
+  fi
+
+  label="$(printf "%s  %s%s%s (%s%%)" "$icon" "$ssid" "$lock" "$status" "$sig")"
+  menu_items+=("$label")
+  entry_ssid["$label"]="$ssid"
+  entry_sec["$label"]="$sec"
+  entry_active["$label"]="$in_use"
+done < <(nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list 2>/dev/null | sort -t: -k1,1r -k2,2nr)
+
+menu_items+=("󰛳  Connection Editor (nm-connection-editor)")
+
+choice=$(rofi_pick "Wi-Fi" "${menu_items[@]}") || exit 0
+
+case "$choice" in
+  "󰤮  Disable Wi-Fi")
+    nmcli radio wifi off
+    notify-send "Wi-Fi" "Wi-Fi disabled" 2>/dev/null || true
+    refresh_bar
+    exit 0
+    ;;
+  "󰤮  Toggle Airplane Mode")
+    airplane_toggle
+    exit 0
+    ;;
+  "󰑓  Rescan Networks")
+    nmcli device wifi rescan >/dev/null 2>&1 || true
+    sleep 1
+    exec "$0"
+    ;;
+  "󰛳  Connection Editor"*)
+    exec nm-connection-editor
+    ;;
+esac
+
+ssid="${entry_ssid["$choice"]:-}"
+sec="${entry_sec["$choice"]:-}"
+active="${entry_active["$choice"]:-}"
+[[ -z $ssid ]] && exit 0
+
+if [[ $active == "*" ]]; then
+  action=$(rofi_pick "$ssid" \
+    "󰖪  Disconnect" \
+    "󰆴  Forget Network" \
+    "󰛳  Edit Connections") || exit 0
+  case "$action" in
+    *"Disconnect"*)
+      nmcli connection down id "$ssid" >/dev/null 2>&1 || nmcli device disconnect "$(nmcli -t -f DEVICE,TYPE device status | awk -F: '$2=="wifi"{print $1; exit}')" >/dev/null 2>&1 || true
+      notify-send "Wi-Fi" "Disconnected from $ssid" 2>/dev/null || true
+      ;;
+    *"Forget Network"*)
+      nmcli connection delete id "$ssid" >/dev/null 2>&1 || true
+      notify-send "Wi-Fi" "Forgot network $ssid" 2>/dev/null || true
+      ;;
+    *"Edit Connections"*)
+      exec nm-connection-editor
+      ;;
+  esac
+  refresh_bar
+  exit 0
+fi
+
+if is_saved "$ssid"; then
+  action=$(rofi_pick "$ssid" \
+    "󰤨  Connect" \
+    "󰆴  Forget Network") || exit 0
+  case "$action" in
+    *"Connect"*)
+      if nmcli connection up id "$ssid" >/dev/null 2>&1; then
+        notify-send "Wi-Fi" "Connected to $ssid" 2>/dev/null || true
+      else
+        notify-send -u critical "Wi-Fi" "Failed to connect to $ssid" 2>/dev/null || true
+      fi
+      ;;
+    *"Forget Network"*)
+      nmcli connection delete id "$ssid" >/dev/null 2>&1 || true
+      notify-send "Wi-Fi" "Forgot network $ssid" 2>/dev/null || true
+      ;;
+  esac
+  refresh_bar
+  exit 0
+fi
+
+# New network
+if [[ -n $sec && $sec != "--" ]]; then
+  password=$(rofi_password "$ssid") || exit 0
+  [[ -z $password ]] && exit 0
+  if nmcli device wifi connect "$ssid" password "$password" >/dev/null 2>&1; then
+    notify-send "Wi-Fi" "Connected to $ssid" 2>/dev/null || true
+  else
+    notify-send -u critical "Wi-Fi" "Failed to connect to $ssid (check password)" 2>/dev/null || true
+  fi
+else
+  if nmcli device wifi connect "$ssid" >/dev/null 2>&1; then
+    notify-send "Wi-Fi" "Connected to $ssid" 2>/dev/null || true
+  else
+    notify-send -u critical "Wi-Fi" "Failed to connect to $ssid" 2>/dev/null || true
+  fi
+fi
+refresh_bar

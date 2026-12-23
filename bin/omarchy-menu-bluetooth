@@ -1,0 +1,192 @@
+#!/bin/bash
+
+# Themed bluetoothctl menu using rofi (or bluetui floating in Ghostty if installed and requested with --tui).
+# Features: power toggle, scan, pair/trust, connect/disconnect, forget, device icons, battery %.
+
+set -euo pipefail
+
+if command -v bluetui >/dev/null 2>&1 && [[ ${1:-} != "--menu" ]]; then
+  exec ghostty --class=org.omarchy.bluetui -e bluetui
+fi
+
+if ! command -v bluetoothctl >/dev/null 2>&1; then
+  notify-send -u critical "Bluetooth" "bluetoothctl (bluez) is not installed." 2>/dev/null || true
+  exit 1
+fi
+
+rofi_pick() {
+  local prompt="$1"
+  shift
+  printf '%s\n' "$@" | rofi -dmenu -i -p "$prompt"
+}
+
+device_icon() {
+  local icon_type="${1:-}"
+  case "$icon_type" in
+    audio-headset* | audio-headphones*) printf "󰋋" ;;
+    audio-card* | audio-speaker*) printf "󰓃" ;;
+    input-keyboard*) printf "󰌌" ;;
+    input-mouse*) printf "󰍽" ;;
+    input-gaming*) printf "󰊗" ;;
+    phone*) printf "󰏲" ;;
+    computer*) printf "󰟀" ;;
+    *) printf "󰂯" ;;
+  esac
+}
+
+bt_info=$(bluetoothctl show 2>/dev/null || true)
+powered="no"
+if echo "$bt_info" | grep -q "Powered: yes"; then
+  powered="yes"
+fi
+
+if [[ $powered != "yes" ]]; then
+  choice=$(rofi_pick "Bluetooth (Off)" \
+    "󰂯  Enable Bluetooth" \
+    "󰂰  Bluetooth Manager (blueman)") || exit 0
+  case "$choice" in
+    *"Enable Bluetooth"*)
+      bluetoothctl power on >/dev/null 2>&1 || true
+      notify-send "Bluetooth" "Bluetooth enabled" 2>/dev/null || true
+      ;;
+    *"Bluetooth Manager"*)
+      exec blueman-manager
+      ;;
+  esac
+  exit 0
+fi
+
+menu_items=(
+  "󰂲  Disable Bluetooth"
+  "󰑓  Scan for Devices (5s)"
+)
+
+declare -A entry_mac=()
+declare -A entry_name=()
+declare -A entry_connected=()
+declare -A entry_paired=()
+declare -A entry_trusted=()
+
+while IFS= read -r line; do
+  [[ $line == Device\ * ]] || continue
+  mac=$(awk '{print $2}' <<<"$line")
+  name=$(cut -d' ' -f3- <<<"$line")
+  [[ -z $mac || -z $name ]] && continue
+
+  info=$(bluetoothctl info "$mac" 2>/dev/null || true)
+  connected="no"
+  paired="no"
+  trusted="no"
+  echo "$info" | grep -q "Connected: yes" && connected="yes"
+  echo "$info" | grep -q "Paired: yes" && paired="yes"
+  echo "$info" | grep -q "Trusted: yes" && trusted="yes"
+
+  icon_type=$(awk -F': ' '/^\s*Icon:/ {print $2; exit}' <<<"$info")
+  icon="$(device_icon "$icon_type")"
+
+  battery=""
+  if echo "$info" | grep -q "Battery Percentage:"; then
+    batt_pct=$(sed -n 's/.*Battery Percentage:.*(\([0-9]\+\)).*/\1/p' <<<"$info" | head -n1)
+    [[ -n $batt_pct ]] && battery=" (${batt_pct}%)"
+  fi
+
+  status=""
+  if [[ $connected == "yes" ]]; then
+    status=" [connected]"
+  elif [[ $paired == "yes" ]]; then
+    status=" [paired]"
+  fi
+
+  label="${icon}  ${name}${battery}${status}"
+  menu_items+=("$label")
+  entry_mac["$label"]="$mac"
+  entry_name["$label"]="$name"
+  entry_connected["$label"]="$connected"
+  entry_paired["$label"]="$paired"
+  entry_trusted["$label"]="$trusted"
+done < <(bluetoothctl devices 2>/dev/null || true)
+
+menu_items+=("󰂰  Bluetooth Manager (blueman)")
+
+choice=$(rofi_pick "Bluetooth" "${menu_items[@]}") || exit 0
+
+case "$choice" in
+  "󰂲  Disable Bluetooth")
+    bluetoothctl power off >/dev/null 2>&1 || true
+    notify-send "Bluetooth" "Bluetooth disabled" 2>/dev/null || true
+    exit 0
+    ;;
+  "󰑓  Scan for Devices"*)
+    notify-send "Bluetooth" "Scanning for devices..." 2>/dev/null || true
+    timeout 5 bluetoothctl --timeout 5 scan on >/dev/null 2>&1 || true
+    exec "$0"
+    ;;
+  "󰂰  Bluetooth Manager"*)
+    exec blueman-manager
+    ;;
+esac
+
+mac="${entry_mac["$choice"]:-}"
+name="${entry_name["$choice"]:-}"
+connected="${entry_connected["$choice"]:-no}"
+paired="${entry_paired["$choice"]:-no}"
+trusted="${entry_trusted["$choice"]:-no}"
+[[ -z $mac ]] && exit 0
+
+actions=()
+if [[ $connected == "yes" ]]; then
+  actions+=("󰂲  Disconnect")
+else
+  if [[ $paired != "yes" ]]; then
+    actions+=("󰂱  Pair & Connect")
+  else
+    actions+=("󰂱  Connect")
+  fi
+fi
+
+if [[ $trusted == "yes" ]]; then
+  actions+=("󰔡  Untrust")
+else
+  actions+=("󰔢  Trust")
+fi
+
+if [[ $paired == "yes" ]]; then
+  actions+=("󰆴  Forget / Remove")
+fi
+
+action=$(rofi_pick "$name" "${actions[@]}") || exit 0
+
+case "$action" in
+  *"Disconnect"*)
+    bluetoothctl disconnect "$mac" >/dev/null 2>&1 || true
+    notify-send "Bluetooth" "Disconnected from $name" 2>/dev/null || true
+    ;;
+  *"Pair & Connect"*)
+    bluetoothctl pair "$mac" >/dev/null 2>&1 || true
+    bluetoothctl trust "$mac" >/dev/null 2>&1 || true
+    if bluetoothctl connect "$mac" >/dev/null 2>&1; then
+      notify-send "Bluetooth" "Connected to $name" 2>/dev/null || true
+    else
+      notify-send -u critical "Bluetooth" "Failed to connect to $name" 2>/dev/null || true
+    fi
+    ;;
+  *"Connect"*)
+    if bluetoothctl connect "$mac" >/dev/null 2>&1; then
+      notify-send "Bluetooth" "Connected to $name" 2>/dev/null || true
+    else
+      notify-send -u critical "Bluetooth" "Failed to connect to $name" 2>/dev/null || true
+    fi
+    ;;
+  *"Untrust"*)
+    bluetoothctl untrust "$mac" >/dev/null 2>&1 || true
+    notify-send "Bluetooth" "Untrusted $name" 2>/dev/null || true
+    ;;
+  *"Trust"*)
+    bluetoothctl trust "$mac" >/dev/null 2>&1 || true
+    notify-send "Bluetooth" "Trusted $name" 2>/dev/null || true
+    ;;
+  *"Forget / Remove"*)
+    bluetoothctl remove "$mac" >/dev/null 2>&1 || true
+    notify-send "Bluetooth" "Removed $name" 2>/dev/null || true
+    ;;
+esac

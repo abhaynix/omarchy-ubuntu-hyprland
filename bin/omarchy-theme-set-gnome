@@ -1,17 +1,33 @@
 #!/bin/bash
 
-# Apply current Omarchy theme color-scheme and GTK theme via gsettings
+# Isolate GNOME gsettings by default so Omarchy theme switches do not alter
+# an independent GNOME/Yaru desktop session. Set OMARCHY_SYNC_GNOME=1 to opt in.
 
 set -euo pipefail
-
-[[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || exit 0
-command -v gsettings >/dev/null 2>&1 || exit 0
 
 OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
 COLORS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
 [[ -f $COLORS_FILE ]] || exit 0
 
 mode=$("$OMARCHY_PATH/bin/omarchy-theme-color" --file "$COLORS_FILE" mode)
+
+# Update GTK3/GTK4 settings.ini prefer-dark without touching GNOME gsettings
+prefer_dark=1
+[[ $mode == "light" ]] && prefer_dark=0
+for ini in "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini" "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini"; do
+  mkdir -p "$(dirname "$ini")"
+  if [[ ! -f $ini ]]; then
+    printf '[Settings]\ngtk-application-prefer-dark-theme=%s\n' "$prefer_dark" > "$ini"
+  elif grep -q '^gtk-application-prefer-dark-theme=' "$ini"; then
+    sed -i "s/^gtk-application-prefer-dark-theme=.*/gtk-application-prefer-dark-theme=$prefer_dark/" "$ini"
+  else
+    printf 'gtk-application-prefer-dark-theme=%s\n' "$prefer_dark" >> "$ini"
+  fi
+done
+
+[[ ${OMARCHY_SYNC_GNOME:-0} == 1 ]] || exit 0
+[[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || exit 0
+command -v gsettings >/dev/null 2>&1 || exit 0
 
 if [[ $mode == "light" ]]; then
   gsettings set org.gnome.desktop.interface color-scheme "prefer-light" 2>/dev/null || true

@@ -1,0 +1,39 @@
+#!/bin/bash
+
+# Configure greetd + tuigreet as the display manager for Hyprland & GNOME.
+# Run with: sudo ~/.local/bin/omarchy-setup-greetd
+
+set -euo pipefail
+
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  echo "Run with sudo: sudo $0" >&2
+  exit 1
+fi
+
+apt-get update
+apt-get install -y greetd tuigreet
+
+greeter_user="greetd"
+if id -u _greetd >/dev/null 2>&1; then
+  greeter_user="_greetd"
+fi
+
+if [[ -f /etc/greetd/config.toml && ! -f /etc/greetd/config.toml.bak ]]; then
+  cp -a /etc/greetd/config.toml /etc/greetd/config.toml.bak
+fi
+
+mkdir -p /etc/greetd
+cat > /etc/greetd/config.toml <<EOF
+[terminal]
+vt = 7
+
+[default_session]
+command = "tuigreet --cmd Hyprland --remember --remember-user-session --sessions /usr/share/wayland-sessions:/usr/share/xsessions --time"
+user = "$greeter_user"
+EOF
+
+systemctl disable gdm3 >/dev/null 2>&1 || systemctl disable gdm >/dev/null 2>&1 || true
+systemctl enable greetd
+echo "/usr/sbin/greetd" > /etc/X11/default-display-manager
+
+echo "greetd + tuigreet configured. Reboot to switch from gdm3 to tuigreet."

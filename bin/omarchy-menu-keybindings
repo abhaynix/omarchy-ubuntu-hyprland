@@ -11,12 +11,13 @@ if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>
     | select((.description // "") != "")
     | [
         (
-          (if (.modmask % 128) >= 64 then ["SUPER"] else [] end) +
-          (if (.modmask % 16) >= 8 then ["ALT"] else [] end) +
-          (if (.modmask % 8) >= 4 then ["CTRL"] else [] end) +
-          (if (.modmask % 2) >= 1 then ["SHIFT"] else [] end) +
-          [.key]
-        ) | join(" + "),
+          ((if (.modmask % 128) >= 64 then ["SUPER"] else [] end) +
+           (if (.modmask % 16) >= 8 then ["ALT"] else [] end) +
+           (if (.modmask % 8) >= 4 then ["CTRL"] else [] end) +
+           (if (.modmask % 2) >= 1 then ["SHIFT"] else [] end) +
+           [if (.key // "") != "" then .key elif (.keycode // 0) != 0 then "code:\(.keycode)" else "" end])
+          | join(" + ")
+        ),
         .description,
         .dispatcher,
         .arg
