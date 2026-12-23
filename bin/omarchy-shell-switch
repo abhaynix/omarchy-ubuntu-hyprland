@@ -99,6 +99,9 @@ start_quickshell() {
   pkill -x waybar >/dev/null 2>&1 || true
   pkill -x mako >/dev/null 2>&1 || true
   pkill -f "notify_daemon.py" >/dev/null 2>&1 || true
+  if ! pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-server >/dev/null 2>&1; then
+    setsid -f swayosd-server >/dev/null 2>&1 < /dev/null
+  fi
   write_mode "quickshell"
   echo "Shell mode: quickshell ($shell_dir)"
 }
