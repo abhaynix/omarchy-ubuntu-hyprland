@@ -80,10 +80,10 @@ show_system() {
   case "$choice" in
     *"About System"*) exec "$OMARCHY_PATH/bin/omarchy-launch-about" ;;
     *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
-    *"Suspend"*) exec systemctl suspend ;;
+    *"Suspend"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" suspend ;;
     *"Logout"*) exec hyprctl dispatch exit ;;
-    *"Reboot"*) exec systemctl reboot ;;
-    *"Shutdown"*) exec systemctl poweroff ;;
+    *"Reboot"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" reboot ;;
+    *"Shutdown"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" shutdown ;;
   esac
 }
 
@@ -129,9 +129,9 @@ show_root() {
     *"Remove") show_remove ;;
     *"Keybindings") exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
     *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
-    *"Suspend"*) exec systemctl suspend ;;
-    *"Reboot"*) exec systemctl reboot ;;
-    *"Shutdown"*) exec systemctl poweroff ;;
+    *"Suspend"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" suspend ;;
+    *"Reboot"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" reboot ;;
+    *"Shutdown"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" shutdown ;;
   esac
 }
 
