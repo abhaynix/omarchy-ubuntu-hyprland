@@ -1,17 +1,17 @@
 @import "../../.local/state/omarchy/current/theme/waybar.css";
 
 * {
-  background-color: @background;
+  background-color: transparent;
   color: @foreground;
   border: none;
   border-radius: 0;
   min-height: 0;
   font-family: "JetBrainsMono Nerd Font", "omarchy", "JetBrains Mono", "FontAwesome", monospace;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 window#waybar {
-  background-color: @background;
+  background-color: transparent;
   color: @foreground;
 }
 
@@ -25,7 +25,7 @@ window#waybar {
 
 #custom-omarchy {
   font-family: "omarchy", "JetBrainsMono Nerd Font", monospace;
-  font-size: 14px;
+  font-size: 13px;
   color: @foreground;
   padding: 0 10px 0 4px;
 }
@@ -76,6 +76,7 @@ window#waybar {
 #tray,
 #bluetooth,
 #network,
+#custom-network,
 #pulseaudio,
 #power-profiles-daemon,
 #battery,

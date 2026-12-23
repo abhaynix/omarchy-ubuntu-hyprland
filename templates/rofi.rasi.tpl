@@ -19,9 +19,9 @@ window {
     location:         center;
     anchor:           center;
     width:            540px;
-    border:           2px;
+    border:           1px;
     border-color:     @border-col;
-    border-radius:    10px;
+    border-radius:    0px;
     background-color: @bg-col;
     padding:          14px;
 }
@@ -33,10 +33,10 @@ mainbox {
 
 inputbar {
     spacing:          8px;
-    padding:          8px 10px;
+    padding:          6px 10px;
     border:           1px;
     border-color:     @fg-muted;
-    border-radius:    6px;
+    border-radius:    0px;
     background-color: @bg-alt;
     children:         [ "prompt", "entry" ];
 }
@@ -65,10 +65,10 @@ listview {
 }
 
 element {
-    padding:          7px 10px;
+    padding:          6px 10px;
     spacing:          10px;
     border:           0px;
-    border-radius:    6px;
+    border-radius:    0px;
     background-color: transparent;
     text-color:       @fg-col;
     cursor:           pointer;
