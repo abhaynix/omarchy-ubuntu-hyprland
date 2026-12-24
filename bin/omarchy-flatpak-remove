@@ -1,0 +1,49 @@
+#!/bin/bash
+
+# Interactive fzf picker to uninstall Flatpak applications.
+
+set -euo pipefail
+
+if ! command -v flatpak >/dev/null 2>&1; then
+  echo "flatpak is not installed." >&2
+  read -n 1 -s -r -p "Press any key to close..."
+  echo
+  exit 1
+fi
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "Error: fzf is not installed. Run: sudo apt install fzf" >&2
+  read -n 1 -s -r -p "Press any key to close..."
+  echo
+  exit 1
+fi
+
+mapfile -t selected < <(
+  flatpak list --app --columns=application 2>/dev/null | sort -u |
+    fzf --multi --ansi --layout=reverse --border=sharp \
+      --header='Tab: select  Enter: remove  Esc: cancel' \
+      --preview='flatpak info {} 2>/dev/null | head -n 30' \
+      --preview-window='right:55%:wrap' || true
+)
+
+if (( ${#selected[@]} == 0 )); then
+  exit 0
+fi
+
+echo
+echo "Selected Flatpak app(s) to remove:"
+printf '  - %s\n' "${selected[@]}"
+echo
+read -r -p "Proceed with removal? [y/N]: " confirm
+if [[ $confirm =~ ^[Yy]$ ]]; then
+  for fp in "${selected[@]}"; do
+    echo "Removing Flatpak: $fp..."
+    flatpak uninstall -y "$fp"
+  done
+else
+  echo "Cancelled."
+fi
+
+echo
+read -n 1 -s -r -p "Press any key to close..."
+echo

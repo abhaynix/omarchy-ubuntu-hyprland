@@ -1,0 +1,154 @@
+#!/bin/bash
+
+# Switch between Waybar (default fallback) and Quickshell (omarchy-shell).
+# Usage: omarchy-shell-switch <waybar|quickshell|start|status|toggle>
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-ubuntu"
+MODE_FILE="$STATE_DIR/shell-mode"
+LOG_FILE="$STATE_DIR/quickshell.log"
+mkdir -p "$STATE_DIR"
+
+QS_BIN="$(command -v quickshell || true)"
+if [[ -z $QS_BIN && -x /usr/local/bin/quickshell ]]; then
+  QS_BIN="/usr/local/bin/quickshell"
+fi
+
+resolve_shell_dir() {
+  local cand
+  for cand in \
+    "$OMARCHY_PATH/shell" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell" \
+    "$HOME/Development/omarchy-ubuntu-hyprland/config/quickshell"; do
+    if [[ -f "$cand/shell.qml" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_mode() {
+  local m=""
+  [[ -f $MODE_FILE ]] && m="$(tr -d '[:space:]' <"$MODE_FILE")"
+  if [[ $m == "quickshell" || $m == "waybar" ]]; then
+    printf '%s\n' "$m"
+  else
+    printf 'waybar\n'
+  fi
+}
+
+write_mode() {
+  printf '%s\n' "$1" >"$MODE_FILE"
+}
+
+stop_quickshell() {
+  pkill -x quickshell >/dev/null 2>&1 || true
+  pkill -x qs >/dev/null 2>&1 || true
+}
+
+start_waybar_stack() {
+  stop_quickshell
+  if ! pgrep -x waybar >/dev/null 2>&1 && command -v waybar >/dev/null 2>&1; then
+    setsid -f waybar >/dev/null 2>&1 < /dev/null
+  fi
+  if ! pgrep -f "omarchy-notify-daemon|notify_daemon.py" >/dev/null 2>&1; then
+    if command -v omarchy-notify-daemon >/dev/null 2>&1; then
+      setsid -f omarchy-notify-daemon >/dev/null 2>&1 < /dev/null
+    elif ! pgrep -x mako >/dev/null 2>&1 && command -v mako >/dev/null 2>&1; then
+      setsid -f mako >/dev/null 2>&1 < /dev/null
+    fi
+  fi
+  if ! pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-server >/dev/null 2>&1; then
+    setsid -f swayosd-server >/dev/null 2>&1 < /dev/null
+  fi
+  write_mode "waybar"
+  echo "Shell mode: waybar"
+}
+
+start_quickshell() {
+  if [[ -z $QS_BIN ]]; then
+    echo "Error: quickshell binary not found. Falling back to waybar." >&2
+    start_waybar_stack
+    return 1
+  fi
+
+  local shell_dir
+  if ! shell_dir="$(resolve_shell_dir)"; then
+    echo "Error: shell.qml not found. Falling back to waybar." >&2
+    start_waybar_stack
+    return 1
+  fi
+
+  # Launch Quickshell and verify it stays alive before stopping Waybar/Mako
+  stop_quickshell
+  : >"$LOG_FILE"
+  OMARCHY_PATH="$OMARCHY_PATH" setsid -f "$QS_BIN" -p "$shell_dir" >"$LOG_FILE" 2>&1 < /dev/null
+  sleep 2
+
+  if ! pgrep -x quickshell >/dev/null 2>&1; then
+    echo "Error: Quickshell failed to stay alive. See $LOG_FILE; reverting to waybar." >&2
+    cat "$LOG_FILE" >&2 || true
+    start_waybar_stack
+    return 1
+  fi
+
+  # Healthy: stop conflicting Waybar/Mako/notify-daemon
+  pkill -x waybar >/dev/null 2>&1 || true
+  pkill -x mako >/dev/null 2>&1 || true
+  pkill -f "notify_daemon.py" >/dev/null 2>&1 || true
+  if ! pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-server >/dev/null 2>&1; then
+    setsid -f swayosd-server >/dev/null 2>&1 < /dev/null
+  fi
+  write_mode "quickshell"
+  echo "Shell mode: quickshell ($shell_dir)"
+}
+
+show_status() {
+  local mode qs_pid wb_pid qs_ver
+  mode="$(read_mode)"
+  qs_pid="$(pgrep -x quickshell 2>/dev/null | tr '\n' ' ' || true)"
+  wb_pid="$(pgrep -x waybar 2>/dev/null | tr '\n' ' ' || true)"
+  if [[ -n $QS_BIN ]]; then
+    qs_ver="$("$QS_BIN" --version 2>/dev/null | head -n1 || echo unknown)"
+  else
+    qs_ver="not installed"
+  fi
+  echo "Configured mode : $mode"
+  echo "Quickshell PID  : ${qs_pid:-not running}"
+  echo "Waybar PID      : ${wb_pid:-not running}"
+  echo "Quickshell ver  : $qs_ver"
+}
+
+cmd="${1:-start}"
+case "$cmd" in
+  waybar)
+    start_waybar_stack
+    ;;
+  quickshell | qs)
+    start_quickshell
+    ;;
+  start)
+    if [[ "$(read_mode)" == "quickshell" ]]; then
+      start_quickshell || true
+    else
+      start_waybar_stack
+    fi
+    ;;
+  toggle)
+    if [[ "$(read_mode)" == "quickshell" ]]; then
+      start_waybar_stack
+    else
+      start_quickshell
+    fi
+    ;;
+  status)
+    show_status
+    ;;
+  *)
+    echo "Usage: omarchy-shell-switch <waybar|quickshell|start|status|toggle>" >&2
+    exit 1
+    ;;
+esac

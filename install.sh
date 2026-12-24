@@ -98,6 +98,7 @@ UBUNTU_PACKAGES=(
   git
   fastfetch
   btop
+  fzf
   nautilus
   loupe
   curl
@@ -827,7 +828,7 @@ verify_installation() {
   fi
 
   # Check runtime tools
-  local tools=(Hyprland hyprctl waybar mako makoctl ghostty fish nautilus rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
+  local tools=(Hyprland hyprctl waybar mako makoctl ghostty fish fzf nautilus rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
   local missing_tools=() t
   for t in "${tools[@]}"; do
     command -v "$t" >/dev/null 2>&1 || missing_tools+=("$t")

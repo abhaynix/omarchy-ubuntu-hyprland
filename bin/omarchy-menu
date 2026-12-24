@@ -80,10 +80,71 @@ show_system() {
   case "$choice" in
     *"About System"*) exec "$OMARCHY_PATH/bin/omarchy-launch-about" ;;
     *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
-    *"Suspend"*) exec systemctl suspend ;;
+    *"Suspend"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" suspend ;;
     *"Logout"*) exec hyprctl dispatch exit ;;
-    *"Reboot"*) exec systemctl reboot ;;
-    *"Shutdown"*) exec systemctl poweroff ;;
+    *"Reboot"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" reboot ;;
+    *"Shutdown"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" shutdown ;;
+  esac
+}
+
+show_remove() {
+  local choice
+  choice=$(rofi_pick "Remove" \
+    "󰏖  Package (APT)" \
+    "󰏔  Snap" \
+    "  Flatpak") || return 0
+
+  case "$choice" in
+    *"Package"*) exec ghostty --class=org.omarchy.terminal --title="Remove Package" -e "$OMARCHY_PATH/bin/omarchy-pkg-remove" ;;
+    *"Snap"*) exec ghostty --class=org.omarchy.terminal --title="Remove Snap" -e "$OMARCHY_PATH/bin/omarchy-snap-remove" ;;
+    *"Flatpak"*) exec ghostty --class=org.omarchy.terminal --title="Remove Flatpak" -e "$OMARCHY_PATH/bin/omarchy-flatpak-remove" ;;
+  esac
+}
+
+show_plugins() {
+  local choice
+  choice=$(rofi_pick "Plugins" \
+    "  List Plugins" \
+    "  Add from URL" \
+    "  Enable Plugin" \
+    "  Disable Plugin" \
+    "󰑓  Update Plugins" \
+    "󰆴  Remove Plugin" \
+    "  Browse Marketplace (plugins.omarchy.org)") || return 0
+
+  case "$choice" in
+    *"List Plugins"*) exec ghostty --class=org.omarchy.terminal --title="Omarchy Plugins" -e sh -c 'omarchy-plugin list; printf "\nPress any key to close..."; read -rn1' ;;
+    *"Add from URL"*)
+      local url
+      url=$(rofi -dmenu -lines 0 -p "Plugin Git URL") || return 0
+      [[ -n $url ]] && exec ghostty --class=org.omarchy.terminal --title="Add Plugin" -e sh -c "omarchy-plugin add '$url' --enable; printf '\nPress any key to close...'; read -rn1"
+      ;;
+    *"Enable Plugin"*)
+      local pid
+      pid=$(omarchy-plugin list --json 2>/dev/null | python3 -c 'import json,sys; [print(p["id"]) for p in json.load(sys.stdin) if not p["enabled"]]' 2>/dev/null | rofi -dmenu -i -p "Enable Plugin") || return 0
+      [[ -n $pid ]] && exec ghostty --class=org.omarchy.terminal --title="Enable Plugin" -e sh -c "omarchy-plugin enable '$pid'; printf '\nPress any key to close...'; read -rn1"
+      ;;
+    *"Disable Plugin"*)
+      local pid
+      pid=$(omarchy-plugin list --json 2>/dev/null | python3 -c 'import json,sys; [print(p["id"]) for p in json.load(sys.stdin) if p["enabled"]]' 2>/dev/null | rofi -dmenu -i -p "Disable Plugin") || return 0
+      [[ -n $pid ]] && exec ghostty --class=org.omarchy.terminal --title="Disable Plugin" -e sh -c "omarchy-plugin disable '$pid'; printf '\nPress any key to close...'; read -rn1"
+      ;;
+    *"Update Plugins"*) exec ghostty --class=org.omarchy.terminal --title="Update Plugins" -e sh -c 'omarchy-plugin update; printf "\nPress any key to close..."; read -rn1' ;;
+    *"Remove Plugin"*)
+      local pid
+      pid=$(omarchy-plugin list --json 2>/dev/null | python3 -c 'import json,sys; [print(p["id"]) for p in json.load(sys.stdin) if p["source"]=="user"]' 2>/dev/null | rofi -dmenu -i -p "Remove Plugin") || return 0
+      [[ -n $pid ]] && exec ghostty --class=org.omarchy.terminal --title="Remove Plugin" -e sh -c "omarchy-plugin remove '$pid'; printf '\nPress any key to close...'; read -rn1"
+      ;;
+    *"Browse Marketplace"*) exec xdg-open "https://plugins.omarchy.org/" ;;
+  esac
+}
+
+show_setup() {
+  local choice
+  choice=$(rofi_pick "Setup" \
+    "  Plugins") || return 0
+  case "$choice" in
+    *"Plugins"*) show_plugins ;;
   esac
 }
 
@@ -97,6 +158,8 @@ show_root() {
     "󰏘  Appearance" \
     "󱓞  Capture" \
     "󰔎  Trigger" \
+    "󰆴  Remove" \
+    "  Setup" \
     "  Keybindings" \
     "  Lock Screen" \
     "󰒲  Suspend" \
@@ -111,11 +174,13 @@ show_root() {
     *"Appearance") show_appearance ;;
     *"Capture") show_capture ;;
     *"Trigger") show_trigger ;;
+    *"Remove") show_remove ;;
+    *"Setup") show_setup ;;
     *"Keybindings") exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
     *"Lock Screen"*) exec "$OMARCHY_PATH/bin/omarchy-system-lock" ;;
-    *"Suspend"*) exec systemctl suspend ;;
-    *"Reboot"*) exec systemctl reboot ;;
-    *"Shutdown"*) exec systemctl poweroff ;;
+    *"Suspend"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" suspend ;;
+    *"Reboot"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" reboot ;;
+    *"Shutdown"*) exec "$OMARCHY_PATH/bin/omarchy-power-confirm" shutdown ;;
   esac
 }
 
@@ -124,6 +189,9 @@ case "${1:-root}" in
   appearance | style) show_appearance ;;
   capture) show_capture ;;
   trigger | toggle) show_trigger ;;
+  remove) show_remove ;;
+  setup) show_setup ;;
+  plugins) show_plugins ;;
   system | power) show_system ;;
   learn | keybindings) exec "$OMARCHY_PATH/bin/omarchy-menu-keybindings" ;;
   *) show_root ;;

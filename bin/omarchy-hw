@@ -31,6 +31,11 @@ kbd_backlight() {
   ((cur > max)) && cur=$max
   ((cur < 0)) && cur=0
   brightnessctl -d "$device" set "$cur" >/dev/null
+  if pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/null 2>&1; then
+    local prog
+    prog=$(awk -v c="$cur" -v m="$max" 'BEGIN{printf "%.2f", (m>0 ? c/m : 0)}')
+    swayosd-client --custom-icon keyboard-brightness-symbolic --custom-progress "$prog" >/dev/null 2>&1 || true
+  fi
 }
 
 touchpad() {
