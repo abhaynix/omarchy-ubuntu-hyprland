@@ -515,7 +515,7 @@ sync_file() {
 
 deploy_files() {
   local app
-  local apps=(hypr waybar mako ghostty fish rofi swayosd btop)
+  local apps=(hypr waybar mako ghostty fish fastfetch rofi swayosd btop)
 
   for app in "${apps[@]}"; do
     backup_if_needed "$REPO_DIR/config/$app" "$CONFIG_DIR/$app"
