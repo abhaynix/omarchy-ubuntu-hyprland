@@ -12,8 +12,15 @@ USER_BACKGROUNDS_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$TH
 CURRENT_BACKGROUND_LINK="$STATE_DIR/current/background"
 
 search_dirs=()
-[[ -d $USER_BACKGROUNDS_PATH ]] && search_dirs+=("$USER_BACKGROUNDS_PATH")
-[[ -d $THEME_BACKGROUNDS_PATH ]] && search_dirs+=("$THEME_BACKGROUNDS_PATH")
+if [[ -f $USER_BACKGROUNDS_PATH/.replace-defaults && -d $USER_BACKGROUNDS_PATH ]] && [[ -n $(find -L "$USER_BACKGROUNDS_PATH" -maxdepth 1 -type f \
+  \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
+     -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+  -print -quit 2>/dev/null || true) ]]; then
+  search_dirs+=("$USER_BACKGROUNDS_PATH")
+else
+  [[ -d $USER_BACKGROUNDS_PATH ]] && search_dirs+=("$USER_BACKGROUNDS_PATH")
+  [[ -d $THEME_BACKGROUNDS_PATH ]] && search_dirs+=("$THEME_BACKGROUNDS_PATH")
+fi
 
 BACKGROUNDS=()
 if (( ${#search_dirs[@]} > 0 )); then

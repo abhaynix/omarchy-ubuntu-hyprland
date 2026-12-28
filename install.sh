@@ -25,18 +25,24 @@ DATA_DIR="${XDG_DATA_HOME:-$TARGET_HOME/.local/share}/omarchy-ubuntu"
 BIN_DIR="$TARGET_HOME/.local/bin"
 STATE_DIR="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy"
 FONTS_DIR="${XDG_DATA_HOME:-$TARGET_HOME/.local/share}/fonts"
-BACKUP_ROOT="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy/backups/$(date +%Y%m%d-%H%M%S)"
+BACKUP_ROOT="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy-ubuntu/backups/$(date +%Y%m%d-%H%M%S)"
+LEGACY_BACKUP_DIR="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy/backups"
 
 DRY_RUN=false
 SKIP_PACKAGES=false
 VERIFY_ONLY=false
+ASSUME_YES=false
+UNINSTALL=false
 EXPLICIT_THEME=""
 EXPLICIT_REGION=""
 EXPLICIT_JIS=""
-GPU_MODE="nvidia"
+GPU_MODE="auto"
 DEFAULT_THEME="tokyo-night"
 DEFAULT_REGION="global"
 BACKUP_CREATED=false
+SKIPPED_PACKAGES=()
+INSTALLED_COMPONENTS=()
+MANUAL_ACTIONS=()
 
 UBUNTU_PACKAGES=(
   hyprland
@@ -98,6 +104,7 @@ UBUNTU_PACKAGES=(
   git
   fastfetch
   btop
+  fzf
   nautilus
   loupe
   curl
@@ -113,15 +120,17 @@ usage() {
 Usage: ./install.sh [OPTIONS]
 
 Options:
-  --theme <name>          Initial theme to activate (default: tokyo-night)
-  --region <global|cn>    Regional web-app binding pack (default: global)
-  --jis                   Enable Japanese (JIS) keyboard binding overrides
-  --no-jis                Disable Japanese (JIS) keyboard binding overrides
-  --gpu <nvidia|hybrid>   GPU routing mode when NVIDIA dGPU is present (default: hybrid)
-  --skip-packages         Skip apt-get, mpvpaper build, and Nerd Font download
-  --dry-run               Print actions without modifying the system
-  --verify-only           Run verification checks against the current installation
-  -h, --help              Show this help message
+  --theme <name>               Initial theme to activate (default: tokyo-night)
+  --region <global|cn>         Regional web-app binding pack (default: global)
+  --jis                        Enable Japanese (JIS) keyboard binding overrides
+  --no-jis                     Disable Japanese (JIS) keyboard binding overrides
+  --gpu <auto|nvidia|hybrid>   GPU routing mode (default: auto)
+  --skip-packages              Skip apt-get, mpvpaper build, and Nerd Font download
+  -y, --yes                    Assume yes / run non-interactively
+  --dry-run                    Print actions without modifying the system
+  --verify-only                Run verification checks against the current installation
+  --uninstall                  Restore latest timestamped config backup
+  -h, --help                   Show this help message
 EOF
 }
 
@@ -148,12 +157,16 @@ while (( $# > 0 )); do
       ;;
     --gpu)
       [[ -n ${2:-} ]] || { echo "Missing value for --gpu" >&2; exit 1; }
-      [[ $2 == "nvidia" || $2 == "hybrid" ]] || { echo "Unsupported --gpu: $2 (expected nvidia or hybrid)" >&2; exit 1; }
+      [[ $2 == "auto" || $2 == "nvidia" || $2 == "hybrid" ]] || { echo "Unsupported --gpu: $2 (expected auto, nvidia, or hybrid)" >&2; exit 1; }
       GPU_MODE="$2"
       shift 2
       ;;
     --skip-packages)
       SKIP_PACKAGES=true
+      shift
+      ;;
+    -y | --yes)
+      ASSUME_YES=true
       shift
       ;;
     --dry-run)
@@ -162,6 +175,10 @@ while (( $# > 0 )); do
       ;;
     --verify-only)
       VERIFY_ONLY=true
+      shift
+      ;;
+    --uninstall)
+      UNINSTALL=true
       shift
       ;;
     -h | --help)
@@ -306,21 +323,23 @@ EOF
 }
 
 check_system_preflight() {
+  if [[ -x $REPO_DIR/scripts/detect-system.sh ]]; then
+    # shellcheck disable=SC1090
+    eval "$("$REPO_DIR/scripts/detect-system.sh" --env)"
+    log "================ Pre-flight Detection ================"
+    "$REPO_DIR/scripts/detect-system.sh" --table | sed 's/^/[omarchy-ubuntu] /'
+    log "======================================================"
+    if [[ ${HAS_NVIDIA:-false} == true && ${NVIDIA_MODESET:-unknown} != "enabled" ]]; then
+      MANUAL_ACTIONS+=("Enable nvidia_drm.modeset=1 in kernel parameters (GRUB / systemd-boot) and reboot.")
+    fi
+    return 0
+  fi
+
   if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091
     source /etc/os-release
     log "Detected OS: ${PRETTY_NAME:-unknown}"
-    if [[ ${ID:-} != "ubuntu" || ${VERSION_ID:-} != "26.04"* ]]; then
-      warn "Targeted for Ubuntu 26.04.1 LTS; proceeding on ${PRETTY_NAME:-unknown}"
-    fi
   fi
-
-  if command -v hyprctl >/dev/null 2>&1; then
-    log "Installed hyprctl: $(hyprctl version 2>/dev/null | head -n1 || echo present)"
-  else
-    log "hyprctl not yet installed (Ubuntu 26.04.1 ships hyprland 0.53.3+ds-4)"
-  fi
-
   detect_gpu_profile
   log "GPU summary: Intel=$HAS_INTEL NVIDIA=$HAS_NVIDIA (GSP=$NVIDIA_GSP, NVIDIA_display=$NVIDIA_IS_DISPLAY, mode=$GPU_MODE)"
 }
@@ -421,22 +440,60 @@ install_packages() {
     return 0
   fi
 
-  local pkg status missing=()
+  if [[ $DRY_RUN == false ]] && command -v apt-get >/dev/null 2>&1; then
+    run_as_root apt-get update || warn "apt-get update returned non-zero; continuing with cached package metadata."
+  fi
+
+  local pkg status installable=() unavailable=()
   for pkg in "${UBUNTU_PACKAGES[@]}"; do
+    # Only install nvidia-vaapi-driver when an NVIDIA GPU is detected
+    if [[ $pkg == "nvidia-vaapi-driver" && ${HAS_NVIDIA:-false} != true ]]; then
+      continue
+    fi
+    # Handle rofi vs rofi-wayland across Ubuntu releases
+    if [[ $pkg == "rofi" ]] && command -v apt-cache >/dev/null 2>&1; then
+      if ! apt-cache show rofi >/dev/null 2>&1 && apt-cache show rofi-wayland >/dev/null 2>&1; then
+        pkg="rofi-wayland"
+      fi
+    fi
     status=$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)
-    if [[ $status != "install ok installed" ]]; then
-      missing+=("$pkg")
+    [[ $status == "install ok installed" ]] && continue
+    if command -v apt-cache >/dev/null 2>&1 && apt-cache show "$pkg" >/dev/null 2>&1; then
+      installable+=("$pkg")
+    else
+      unavailable+=("$pkg")
     fi
   done
 
-  if (( ${#missing[@]} == 0 )); then
-    log "All ${#UBUNTU_PACKAGES[@]} required Ubuntu packages are already installed."
+  if (( ${#unavailable[@]} > 0 )); then
+    warn "Optional/unavailable packages in this Ubuntu release (skipping): ${unavailable[*]}"
+    SKIPPED_PACKAGES+=("${unavailable[@]}")
+  fi
+
+  if (( ${#installable[@]} == 0 )); then
+    log "All available Ubuntu packages are already installed."
   elif [[ $DRY_RUN == true ]]; then
-    log "[dry-run] Would run: apt-get update && apt-get install -y ${missing[*]}"
+    log "[dry-run] Would run: apt-get install -y ${installable[*]}"
   else
-    log "Installing missing Ubuntu packages (${#missing[@]}): ${missing[*]}"
-    run_as_root apt-get update
-    run_as_root apt-get install -y "${missing[@]}"
+    log "Installing Ubuntu packages (${#installable[@]}): ${installable[*]}"
+    if ! run_as_root apt-get install -y "${installable[@]}"; then
+      warn "Batch apt install had errors; retrying individually to keep install resilient..."
+      local p
+      for p in "${installable[@]}"; do
+        if ! run_as_root apt-get install -y "$p" >/dev/null 2>&1; then
+          warn "Skipped package: $p"
+          SKIPPED_PACKAGES+=("$p")
+        fi
+      done
+    fi
+    INSTALLED_COMPONENTS+=("apt-packages")
+  fi
+
+  if command -v ghostty >/dev/null 2>&1; then
+    INSTALLED_COMPONENTS+=("ghostty")
+  elif [[ $DRY_RUN == false ]]; then
+    warn "ghostty not available via apt on this release; TERMINAL fallback will pick an installed terminal."
+    SKIPPED_PACKAGES+=("ghostty")
   fi
 
   install_nerd_font
@@ -515,12 +572,22 @@ sync_file() {
 
 deploy_files() {
   local app
-  local apps=(hypr waybar mako ghostty fish rofi swayosd btop)
+  local apps=(hypr waybar mako ghostty fish fastfetch rofi swayosd btop)
+
+  # Preserve user-local overrides across deploys
+  local preserve_local="" preserve_monitors=""
+  [[ -f $CONFIG_DIR/hypr/local.conf ]] && preserve_local="$(<"$CONFIG_DIR/hypr/local.conf")"
+  [[ -f $CONFIG_DIR/hypr/monitors.local.conf ]] && preserve_monitors="$(<"$CONFIG_DIR/hypr/monitors.local.conf")"
 
   for app in "${apps[@]}"; do
     backup_if_needed "$REPO_DIR/config/$app" "$CONFIG_DIR/$app"
     sync_dir "$REPO_DIR/config/$app" "$CONFIG_DIR/$app"
   done
+
+  if [[ $DRY_RUN == false ]]; then
+    [[ -n $preserve_local ]] && printf '%s\n' "$preserve_local" >"$CONFIG_DIR/hypr/local.conf"
+    [[ -n $preserve_monitors ]] && printf '%s\n' "$preserve_monitors" >"$CONFIG_DIR/hypr/monitors.local.conf"
+  fi
 
   if [[ -f $REPO_DIR/config/starship.toml ]]; then
     backup_if_needed "$REPO_DIR/config/starship.toml" "$CONFIG_DIR/starship.toml"
@@ -534,8 +601,15 @@ deploy_files() {
     "$REPO_DIR/config/xdg-desktop-portal/hyprland-portals.conf" \
     "$CONFIG_DIR/xdg-desktop-portal/hyprland-portals.conf"
 
-  # Write GPU-specific env file and colon-free DRM symlinks tailored to this machine
-  if [[ $DRY_RUN == true ]]; then
+  # Generate machine-specific overrides in ~/.config/hypr/generated/*.conf
+  if [[ -x $REPO_DIR/scripts/generate-hw-config.sh ]]; then
+    if [[ $DRY_RUN == true ]]; then
+      "$REPO_DIR/scripts/generate-hw-config.sh" --config-dir "$CONFIG_DIR" --gpu "$GPU_MODE" --dry-run
+    else
+      "$REPO_DIR/scripts/generate-hw-config.sh" --config-dir "$CONFIG_DIR" --gpu "$GPU_MODE"
+      INSTALLED_COMPONENTS+=("hw-config-generated")
+    fi
+  elif [[ $DRY_RUN == true ]]; then
     log "[dry-run] Would update DRM symlinks and write $CONFIG_DIR/hypr/gpu-env.conf"
   else
     sync_gpu_dri_symlinks
@@ -600,8 +674,10 @@ deploy_files() {
     [[ -d $REPO_DIR/icons ]] && cp -a "$REPO_DIR/icons" "$DATA_DIR/icons"
     [[ -d $REPO_DIR/assets ]] && cp -a "$REPO_DIR/assets" "$DATA_DIR/assets"
     [[ -d $REPO_DIR/default ]] && cp -a "$REPO_DIR/default" "$DATA_DIR/default"
+    [[ -d $REPO_DIR/scripts ]] && rm -rf "$DATA_DIR/scripts" && cp -a "$REPO_DIR/scripts" "$DATA_DIR/scripts" && chmod +x "$DATA_DIR"/scripts/*
     cp -a "$REPO_DIR/bin" "$DATA_DIR/bin"
     chmod +x "$DATA_DIR"/bin/*
+    INSTALLED_COMPONENTS+=("configs" "themes" "icons" "bin-scripts")
 
     # Wire Omarchy bash environment (prompt, aliases, functions, inputrc) into ~/.bashrc once
     if [[ -f $DATA_DIR/default/bash/rc ]]; then
@@ -827,7 +903,7 @@ verify_installation() {
   fi
 
   # Check runtime tools
-  local tools=(Hyprland hyprctl waybar mako makoctl ghostty fish nautilus rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
+  local tools=(Hyprland hyprctl waybar mako makoctl ghostty fish fzf nautilus rofi swaybg hyprlock hypridle hyprpicker swayosd-server grim slurp wl-copy cliphist jq wf-recorder tesseract zbarimg ffmpeg)
   local missing_tools=() t
   for t in "${tools[@]}"; do
     command -v "$t" >/dev/null 2>&1 || missing_tools+=("$t")
@@ -889,8 +965,24 @@ configure_desktop_defaults() {
     if [[ ${EUID:-$(id -u)} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != "root" ]]; then
       xdg_cmd=(sudo -u "$TARGET_USER" HOME="$TARGET_HOME" xdg-mime)
     fi
-    "${xdg_cmd[@]}" default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
-    "${xdg_cmd[@]}" default org.gnome.Loupe.desktop image/apng image/bmp image/gif image/jp2 image/jpeg image/png image/qoi image/tiff image/vnd.microsoft.icon image/webp image/x-dds image/x-exr image/x-portable-anymap image/x-portable-bitmap image/x-portable-graymap image/x-portable-pixmap image/x-tga image/x-win-bitmap image/x-xbitmap image/x-xpixmap image/svg+xml image/svg+xml-compressed image/avif image/heic image/jxl 2>/dev/null || true
+    if command -v nautilus >/dev/null 2>&1; then
+      "${xdg_cmd[@]}" default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
+    fi
+    if command -v loupe >/dev/null 2>&1; then
+      "${xdg_cmd[@]}" default org.gnome.Loupe.desktop image/apng image/bmp image/gif image/jp2 image/jpeg image/png image/qoi image/tiff image/vnd.microsoft.icon image/webp image/x-dds image/x-exr image/x-portable-anymap image/x-portable-bitmap image/x-portable-graymap image/x-portable-pixmap image/x-tga image/x-win-bitmap image/x-xbitmap image/x-xpixmap image/svg+xml image/svg+xml-compressed image/avif image/heic image/jxl 2>/dev/null || true
+    fi
+  fi
+
+  # Install portable Wayland session entry when running with privileges
+  if [[ -f $REPO_DIR/scripts/omarchy-hyprland-session && -f $REPO_DIR/applications/wayland-sessions/omarchy-hyprland.desktop ]]; then
+    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+      install -m 755 "$REPO_DIR/scripts/omarchy-hyprland-session" /usr/local/bin/omarchy-hyprland-session
+      install -d /usr/share/wayland-sessions
+      install -m 644 "$REPO_DIR/applications/wayland-sessions/omarchy-hyprland.desktop" /usr/share/wayland-sessions/omarchy-hyprland.desktop
+      INSTALLED_COMPONENTS+=("wayland-session")
+    else
+      MANUAL_ACTIONS+=("Optional: install display manager session with 'sudo install -m755 scripts/omarchy-hyprland-session /usr/local/bin/ && sudo install -m644 applications/wayland-sessions/omarchy-hyprland.desktop /usr/share/wayland-sessions/'.")
+    fi
   fi
 
   # Enable Bluetooth service cleanly without failing non-interactively
@@ -916,7 +1008,58 @@ configure_desktop_defaults() {
   fi
 }
 
+uninstall_restore() {
+  local base_dir="${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/omarchy-ubuntu/backups"
+  [[ -d $base_dir ]] || base_dir="$LEGACY_BACKUP_DIR"
+  if [[ ! -d $base_dir ]]; then
+    err "No backup directory found at $base_dir"
+    return 1
+  fi
+  local latest
+  latest=$(find "$base_dir" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1)
+  if [[ -z $latest ]]; then
+    err "No timestamped backups found in $base_dir"
+    return 1
+  fi
+  log "Latest backup: $latest"
+  if [[ $DRY_RUN == true ]]; then
+    log "[dry-run] Would restore contents of $latest -> $CONFIG_DIR/"
+    return 0
+  fi
+  if [[ $ASSUME_YES == false ]]; then
+    read -r -p "Restore backup '$latest' into '$CONFIG_DIR'? [y/N] " reply
+    [[ $reply =~ ^[Yy]$ ]] || { log "Uninstall cancelled."; return 0; }
+  fi
+  cp -a "$latest/." "$CONFIG_DIR/"
+  fix_user_ownership "$CONFIG_DIR"
+  log "Restored backup from $latest into $CONFIG_DIR"
+}
+
+print_summary() {
+  log "================ Post-Install Summary ================"
+  if (( ${#INSTALLED_COMPONENTS[@]} > 0 )); then
+    log "Succeeded : ${INSTALLED_COMPONENTS[*]}"
+  fi
+  if (( ${#SKIPPED_PACKAGES[@]} > 0 )); then
+    log "Skipped   : ${SKIPPED_PACKAGES[*]}"
+  fi
+  if (( ${#MANUAL_ACTIONS[@]} > 0 )); then
+    log "Manual actions:"
+    local act
+    for act in "${MANUAL_ACTIONS[@]}"; do
+      log "  - $act"
+    done
+  fi
+  log "Select 'Omarchy (Hyprland)' or 'Hyprland' at your display manager (GDM/SDDM/LightDM)."
+  log "======================================================"
+}
+
 main() {
+  if [[ $UNINSTALL == true ]]; then
+    uninstall_restore
+    exit $?
+  fi
+
   check_system_preflight
 
   if [[ $VERIFY_ONLY == true ]]; then
@@ -931,7 +1074,7 @@ main() {
   if [[ $DRY_RUN == false ]]; then
     configure_desktop_defaults
     verify_installation
-    log "Done! Ensure $BIN_DIR is in your PATH and select 'Hyprland' at the display manager."
+    print_summary
   else
     log "Dry-run complete (no files modified)."
   fi

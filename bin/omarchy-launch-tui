@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# Launch a terminal UI app inside Ghostty with an org.omarchy.<app> window class
+# so the Quickshell dock can distinguish it from a plain terminal window.
+
+set -euo pipefail
+
+if (( $# == 0 )); then
+  echo "Usage: omarchy-launch-tui <command> [args...]" >&2
+  exit 1
+fi
+
+base=$(basename "$1")
+safe_id=${base//[^a-zA-Z0-9._-]/}
+[[ -n $safe_id ]] || safe_id="tui"
+
+if command -v ghostty >/dev/null 2>&1; then
+  exec ghostty --class="org.omarchy.$safe_id" -e "$@"
+elif command -v xdg-terminal-exec >/dev/null 2>&1; then
+  exec xdg-terminal-exec --app-id="org.omarchy.$safe_id" -e "$@"
+else
+  exec omarchy-launch-terminal -e "$@"
+fi

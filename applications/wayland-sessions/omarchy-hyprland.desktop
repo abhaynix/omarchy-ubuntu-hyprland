@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Omarchy (Hyprland)
+Comment=Omarchy Hyprland Wayland session
+Exec=/usr/local/bin/omarchy-hyprland-session
+Type=Application
+DesktopNames=Hyprland

@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# Return the navbar font hex color (#rrggbb) for Quickshell's transparent bar
+# based on the active theme's mode:
+#   - dark theme  -> lighter of foreground / contrast color
+#   - light theme -> darker of foreground / contrast color
+#
+# Called by Quickshell Bar.qml as:
+#   omarchy-bar-text-color <position> <barSize> <themeFg> <themeContrastFg> [--spans <spans>]
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+COLORS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
+
+color_resolver="$OMARCHY_PATH/bin/omarchy-theme-color"
+if [[ ! -x $color_resolver ]]; then
+  color_resolver="$(command -v omarchy-theme-color || true)"
+fi
+
+fg="${3:-}"
+bg="${4:-}"
+mode="dark"
+
+if [[ -f $COLORS_FILE && -n $color_resolver ]]; then
+  mode=$("$color_resolver" --file "$COLORS_FILE" mode "dark")
+  [[ $fg =~ ^#[0-9A-Fa-f]{6}$ ]] || fg=$("$color_resolver" --file "$COLORS_FILE" foreground "#cacccc")
+  [[ $bg =~ ^#[0-9A-Fa-f]{6}$ ]] || bg=$("$color_resolver" --file "$COLORS_FILE" background "#101315")
+fi
+
+[[ $fg =~ ^#[0-9A-Fa-f]{6}$ ]] || fg="#cacccc"
+[[ $bg =~ ^#[0-9A-Fa-f]{6}$ ]] || bg="#101315"
+
+awk -v mode="$mode" -v fg="$fg" -v bg="$bg" '
+  function h2d(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+  function lum(hex,    s, r, g, b) {
+    s = hex
+    sub(/^#/, "", s)
+    r = h2d(substr(s, 1, 1)) * 16 + h2d(substr(s, 2, 1))
+    g = h2d(substr(s, 3, 1)) * 16 + h2d(substr(s, 4, 1))
+    b = h2d(substr(s, 5, 1)) * 16 + h2d(substr(s, 6, 1))
+    return 0.299 * r + 0.587 * g + 0.114 * b
+  }
+  BEGIN {
+    lf = lum(fg)
+    lb = lum(bg)
+    if (mode == "light") {
+      print tolower((lf <= lb) ? fg : bg)
+    } else {
+      print tolower((lf >= lb) ? fg : bg)
+    }
+  }
+'

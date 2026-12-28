@@ -1,0 +1,45 @@
+#!/bin/bash
+
+# Interactive fzf picker to uninstall manually installed APT packages.
+# Mirrors Omarchy's omarchy-pkg-remove (Remove > Package) adapted for Ubuntu 26.04.1 LTS.
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "Error: fzf is not installed. Run: sudo apt install fzf" >&2
+  read -n 1 -s -r -p "Press any key to close..."
+  echo
+  exit 1
+fi
+
+mapfile -t selected < <(
+  LC_ALL=C comm -12 \
+    <(apt-mark showmanual | LC_ALL=C sort -u) \
+    <(dpkg-query -W -f='${binary:Package}\n' 2>/dev/null | sed 's/:.*$//' | LC_ALL=C sort -u) |
+    fzf --multi --ansi --layout=reverse --border=sharp \
+      --header='Tab: select  Enter: remove  Esc: cancel' \
+      --preview='apt-cache show {} 2>/dev/null | head -n 30' \
+      --preview-window='right:55%:wrap' || true
+)
+
+if (( ${#selected[@]} == 0 )); then
+  exit 0
+fi
+
+echo
+echo "Selected package(s) to purge:"
+printf '  - %s\n' "${selected[@]}"
+echo
+read -r -p "Proceed with removal? [y/N]: " confirm
+if [[ $confirm =~ ^[Yy]$ ]]; then
+  echo
+  "$OMARCHY_PATH/bin/omarchy-pkg-drop" "${selected[@]}"
+else
+  echo "Cancelled."
+fi
+
+echo
+read -n 1 -s -r -p "Press any key to close..."
+echo

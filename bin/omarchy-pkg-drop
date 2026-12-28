@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# CLI helper to remove one or more packages (APT first, then Flatpak/Snap fallback).
+# Mirrors Omarchy's omarchy-pkg-drop adapted for Ubuntu 26.04.1 LTS.
+
+set -euo pipefail
+
+if (( $# == 0 )); then
+  echo "Usage: omarchy-pkg-drop <pkg...>" >&2
+  exit 1
+fi
+
+apt_pkgs=()
+flatpak_pkgs=()
+snap_pkgs=()
+unknown_pkgs=()
+
+for pkg in "$@"; do
+  [[ -z $pkg ]] && continue
+  if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+    apt_pkgs+=("$pkg")
+  elif command -v flatpak >/dev/null 2>&1 && flatpak info "$pkg" >/dev/null 2>&1; then
+    flatpak_pkgs+=("$pkg")
+  elif command -v snap >/dev/null 2>&1 && snap list "$pkg" >/dev/null 2>&1; then
+    snap_pkgs+=("$pkg")
+  else
+    unknown_pkgs+=("$pkg")
+  fi
+done
+
+if (( ${#apt_pkgs[@]} > 0 )); then
+  echo "Removing APT package(s): ${apt_pkgs[*]}..."
+  sudo apt purge -y "${apt_pkgs[@]}" && sudo apt autoremove -y
+fi
+
+if (( ${#flatpak_pkgs[@]} > 0 )); then
+  for fp in "${flatpak_pkgs[@]}"; do
+    echo "Removing Flatpak: $fp..."
+    flatpak uninstall -y "$fp"
+  done
+fi
+
+if (( ${#snap_pkgs[@]} > 0 )); then
+  for sp in "${snap_pkgs[@]}"; do
+    echo "Removing Snap: $sp..."
+    sudo snap remove "$sp"
+  done
+fi
+
+if (( ${#unknown_pkgs[@]} > 0 )); then
+  echo "Not found as installed APT, Flatpak, or Snap package(s): ${unknown_pkgs[*]}" >&2
+  exit 1
+fi

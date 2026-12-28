@@ -1,7 +1,8 @@
 #!/bin/bash
 
-# Isolate GNOME gsettings by default so Omarchy theme switches do not alter
-# an independent GNOME/Yaru desktop session. Set OMARCHY_SYNC_GNOME=1 to opt in.
+# Sync GTK3/GTK4 settings.ini, GTK accent CSS overrides, and (when inside Hyprland
+# or with OMARCHY_SYNC_GNOME=1) GNOME gsettings accent-color, gtk-theme, and color-scheme.
+# Set OMARCHY_SYNC_GNOME=0 to opt out of gsettings changes completely.
 
 set -euo pipefail
 
@@ -9,30 +10,93 @@ OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
 COLORS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
 [[ -f $COLORS_FILE ]] || exit 0
 
-mode=$("$OMARCHY_PATH/bin/omarchy-theme-color" --file "$COLORS_FILE" mode)
+accent_mapper="$OMARCHY_PATH/bin/omarchy-theme-accent-map"
+if [[ ! -x $accent_mapper ]]; then
+  accent_mapper="$(command -v omarchy-theme-accent-map || true)"
+fi
+[[ -n $accent_mapper ]] || exit 1
 
-# Update GTK3/GTK4 settings.ini prefer-dark without touching GNOME gsettings
+IFS=$'\t' read -r gnome_accent yaru_theme accent_hex contrast_hex mode < <("$accent_mapper" --file "$COLORS_FILE")
+
+# Update GTK3/GTK4 settings.ini prefer-dark and matching Yaru theme name
 prefer_dark=1
 [[ $mode == "light" ]] && prefer_dark=0
-for ini in "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini" "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini"; do
-  mkdir -p "$(dirname "$ini")"
-  if [[ ! -f $ini ]]; then
-    printf '[Settings]\ngtk-application-prefer-dark-theme=%s\n' "$prefer_dark" > "$ini"
-  elif grep -q '^gtk-application-prefer-dark-theme=' "$ini"; then
-    sed -i "s/^gtk-application-prefer-dark-theme=.*/gtk-application-prefer-dark-theme=$prefer_dark/" "$ini"
+
+set_ini_key() {
+  local file="$1" key="$2" value="$3"
+  if [[ ! -f $file ]]; then
+    printf '[Settings]\n%s=%s\n' "$key" "$value" >"$file"
+  elif grep -q "^${key}=" "$file"; then
+    sed -i "s|^${key}=.*|${key}=${value}|" "$file"
   else
-    printf 'gtk-application-prefer-dark-theme=%s\n' "$prefer_dark" >> "$ini"
+    printf '%s=%s\n' "$key" "$value" >>"$file"
   fi
+}
+
+update_gtk_css() {
+  local css_file="$1"
+  local tmp start_marker end_marker block
+  start_marker="/* omarchy-theme-accent:start */"
+  end_marker="/* omarchy-theme-accent:end */"
+
+  block=$(cat <<EOF
+${start_marker}
+@define-color accent_color ${accent_hex};
+@define-color accent_bg_color ${accent_hex};
+@define-color accent_fg_color ${contrast_hex};
+@define-color theme_selected_bg_color ${accent_hex};
+@define-color theme_selected_fg_color ${contrast_hex};
+${end_marker}
+EOF
+)
+
+  tmp=$(mktemp)
+  if [[ -f $css_file ]]; then
+    awk -v s="$start_marker" -v e="$end_marker" '
+      $0 == s { skip = 1; next }
+      $0 == e { skip = 0; next }
+      !skip { print }
+    ' "$css_file" >"$tmp"
+    # Trim trailing blank lines before appending fresh block
+    sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$tmp" 2>/dev/null || true
+    if [[ -s $tmp ]]; then
+      printf '\n%s\n' "$block" >>"$tmp"
+    else
+      printf '%s\n' "$block" >"$tmp"
+    fi
+  else
+    printf '%s\n' "$block" >"$tmp"
+  fi
+  mv "$tmp" "$css_file"
+}
+
+for gtk_ver in gtk-3.0 gtk-4.0; do
+  gtk_dir="${XDG_CONFIG_HOME:-$HOME/.config}/$gtk_ver"
+  mkdir -p "$gtk_dir"
+  set_ini_key "$gtk_dir/settings.ini" "gtk-application-prefer-dark-theme" "$prefer_dark"
+  set_ini_key "$gtk_dir/settings.ini" "gtk-theme-name" "$yaru_theme"
+  update_gtk_css "$gtk_dir/gtk.css"
 done
 
-[[ ${OMARCHY_SYNC_GNOME:-0} == 1 ]] || exit 0
+# Sync GNOME gsettings when in Hyprland (unless explicitly disabled) or opted in
+sync_gnome=0
+if [[ ${OMARCHY_SYNC_GNOME:-} == "1" ]]; then
+  sync_gnome=1
+elif [[ ${OMARCHY_SYNC_GNOME:-} == "0" ]]; then
+  sync_gnome=0
+elif [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  sync_gnome=1
+fi
+
+(( sync_gnome )) || exit 0
 [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || exit 0
 command -v gsettings >/dev/null 2>&1 || exit 0
 
 if [[ $mode == "light" ]]; then
   gsettings set org.gnome.desktop.interface color-scheme "prefer-light" 2>/dev/null || true
-  gsettings set org.gnome.desktop.interface gtk-theme "Adwaita" 2>/dev/null || true
 else
   gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" 2>/dev/null || true
-  gsettings set org.gnome.desktop.interface gtk-theme "Adwaita-dark" 2>/dev/null || true
 fi
+
+gsettings set org.gnome.desktop.interface gtk-theme "$yaru_theme" 2>/dev/null || true
+gsettings set org.gnome.desktop.interface accent-color "$gnome_accent" 2>/dev/null || true

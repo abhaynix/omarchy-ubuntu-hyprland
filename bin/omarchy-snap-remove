@@ -1,0 +1,49 @@
+#!/bin/bash
+
+# Interactive fzf picker to uninstall Snap packages.
+
+set -euo pipefail
+
+if ! command -v snap >/dev/null 2>&1; then
+  echo "snap is not installed." >&2
+  read -n 1 -s -r -p "Press any key to close..."
+  echo
+  exit 1
+fi
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "Error: fzf is not installed. Run: sudo apt install fzf" >&2
+  read -n 1 -s -r -p "Press any key to close..."
+  echo
+  exit 1
+fi
+
+mapfile -t selected < <(
+  snap list 2>/dev/null | awk 'NR>1 {print $1}' | sort -u |
+    fzf --multi --ansi --layout=reverse --border=sharp \
+      --header='Tab: select  Enter: remove  Esc: cancel' \
+      --preview='snap info {} 2>/dev/null | head -n 30' \
+      --preview-window='right:55%:wrap' || true
+)
+
+if (( ${#selected[@]} == 0 )); then
+  exit 0
+fi
+
+echo
+echo "Selected Snap package(s) to remove:"
+printf '  - %s\n' "${selected[@]}"
+echo
+read -r -p "Proceed with removal? [y/N]: " confirm
+if [[ $confirm =~ ^[Yy]$ ]]; then
+  for sp in "${selected[@]}"; do
+    echo "Removing Snap: $sp..."
+    sudo snap remove "$sp"
+  done
+else
+  echo "Cancelled."
+fi
+
+echo
+read -n 1 -s -r -p "Press any key to close..."
+echo
