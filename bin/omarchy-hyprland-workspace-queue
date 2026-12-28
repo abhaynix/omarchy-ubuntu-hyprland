@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""
+Queue-style workspace compactor: when a numbered workspace empties, occupied
+workspaces shift to close the gap.
+
+Stays inside each monitor's block of 10 workspaces (see
+omarchy-hyprland-monitor-workspaces) and never touches special workspaces.
+
+Usage:
+  omarchy-hyprland-workspace-queue daemon            listen for Hyprland events
+  omarchy-hyprland-workspace-queue --once            compact now
+  omarchy-hyprland-workspace-queue --dry-run         print the planned moves only
+  omarchy-hyprland-workspace-queue --toggle | --on | --off | --status
+  Add --mode compact_down|pull_prev to override the configured mode.
+
+Optional ~/.config/hypr/workspace-queue.conf:
+  MODE=compact_down        higher workspaces shift down into the gap (default)
+  MODE=pull_prev           lower workspaces shift up into the gap
+  KEEP=9,10                workspace ids that are never moved or filled
+The environment variables OMARCHY_WORKSPACE_QUEUE_MODE and
+OMARCHY_WORKSPACE_QUEUE_KEEP override the file.
+"""
+
+import fcntl
+import json
+import os
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+SLOTS = 10
+MODES = ("compact_down", "pull_prev")
+DEBOUNCE = 0.15
+MAX_WAIT = 1.0
+ECHO_TTL = 2.0
+TRIGGERS = ("closewindow", "movewindow", "movewindowv2", "destroyworkspace", "activespecial")
+
+HOME = Path.home()
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+
+CONFIG_FILE = CONFIG_HOME / "hypr/workspace-queue.conf"
+# Enabled unless this flag exists, so a reinstall never flips the choice.
+OFF_FLAG = STATE_HOME / "omarchy/toggles/workspace-queue.off"
+BLOCKS_FILE = STATE_HOME / "omarchy/monitors/workspaces"
+
+
+# ---------------------------------------------------------------- settings
+
+def load_settings(mode_override=None):
+    values = {}
+    if CONFIG_FILE.is_file():
+        for line in CONFIG_FILE.read_text(errors="replace").splitlines():
+            key, sep, value = line.split("#", 1)[0].partition("=")
+            if sep:
+                values[key.strip().upper()] = value.strip().strip("\"'")
+    mode = mode_override or os.environ.get("OMARCHY_WORKSPACE_QUEUE_MODE") or values.get("MODE") or MODES[0]
+    if mode not in MODES:
+        print(f"unknown MODE '{mode}', using {MODES[0]}", file=sys.stderr)
+        mode = MODES[0]
+    keep = os.environ.get("OMARCHY_WORKSPACE_QUEUE_KEEP", values.get("KEEP", ""))
+    return mode, {int(part) for part in keep.replace(",", " ").split() if part.isdigit()}
+
+
+def load_monitor_blocks():
+    """connector -> block, as written by omarchy-hyprland-monitor-workspaces."""
+    blocks = {}
+    if BLOCKS_FILE.is_file():
+        for line in BLOCKS_FILE.read_text(errors="replace").splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) == 3 and parts[0].isdigit() and parts[1]:
+                blocks[parts[1]] = int(parts[0])
+    return blocks
+
+
+# ---------------------------------------------------------------- planning
+
+def plan_moves(workspaces, clients, monitors, blocks=None, mode=MODES[0], keep=frozenset()):
+    """Return the moves needed, in a safe order, as (source, target, addresses)."""
+    blocks = blocks or {}
+    # Changing workspace would close an open scratchpad, so leave that monitor alone.
+    busy = {m["name"] for m in monitors if (m.get("specialWorkspace") or {}).get("id", 0) != 0}
+    home = {w["id"]: w.get("monitor") for w in workspaces if w.get("id", 0) > 0
+            and not str(w.get("name", "")).startswith("special:")}
+
+    windows, grouped = {}, set()
+    for c in clients:
+        wid = (c.get("workspace") or {}).get("id", 0)
+        if wid not in home or not c.get("mapped", True) or c.get("pinned"):
+            continue
+        windows.setdefault(wid, []).append(c)
+        if c.get("grouped"):
+            grouped.add(wid)
+
+    queues = {}
+    for wid in windows:
+        queues.setdefault((home[wid], (wid - 1) // SLOTS), []).append(wid)
+
+    moves = []
+    for (monitor, block), occupied in sorted(queues.items(), key=lambda item: str(item[0])):
+        # A block that is not the monitor's own holds guests from an unplugged
+        # display; renumbering them would stop them finding their way back.
+        if monitor in busy or blocks.get(monitor, block) != block:
+            continue
+        # Moving one window of a group would split it, so grouped workspaces stay put.
+        fixed = set(keep) | grouped
+        queue = sorted(w for w in occupied if w not in fixed)
+        if not queue:
+            continue
+        slots = [s for s in range(block * SLOTS + 1, (block + 1) * SLOTS + 1)
+                 if s not in fixed and home.get(s, monitor) == monitor]
+        if mode == "pull_prev":
+            slots = [s for s in slots if s <= queue[-1]][-len(queue):]
+        else:
+            slots = slots[:len(queue)]
+        if len(slots) != len(queue):
+            continue
+        pairs = [(src, dst) for src, dst in zip(queue, slots) if src != dst]
+        if mode == "pull_prev":
+            pairs.reverse()
+        for src, dst in pairs:
+            ordered = sorted(windows[src], key=lambda c: tuple(c.get("at") or (0, 0)))
+            moves.append((src, dst, [c["address"] for c in ordered]))
+    return moves
+
+
+# ---------------------------------------------------------------- hyprctl
+
+def query(*args):
+    out = subprocess.check_output(["hyprctl", "-j", *args], stderr=subprocess.DEVNULL, text=True, timeout=5)
+    return json.loads(out)
+
+
+def dispatch(*args):
+    subprocess.run(["hyprctl", "dispatch", *args], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=5, check=False)
+
+
+def apply_moves(moves, monitors):
+    """Move windows silently, then put the view and focus back where they were."""
+    target = {src: dst for src, dst, _ in moves}
+    moved = [address for _, _, addresses in moves for address in addresses]
+    focused_window = query("activewindow").get("address")
+    focused_monitor = next((m["name"] for m in monitors if m.get("focused")), None)
+    cursor = query("cursorpos")
+
+    for _, dst, addresses in moves:
+        for address in addresses:
+            dispatch("movetoworkspacesilent", f"{dst},address:{address}")
+
+    switched = False
+    for m in monitors:
+        active = (m.get("activeWorkspace") or {}).get("id")
+        if active in target:
+            dispatch("focusmonitor", m["name"])
+            dispatch("workspace", str(target[active]))
+            switched = True
+
+    if switched or focused_window in moved:
+        if focused_monitor:
+            dispatch("focusmonitor", focused_monitor)
+        if focused_window:
+            dispatch("focuswindow", f"address:{focused_window}")
+        # Focus changes warp the pointer; the user did not ask to move it.
+        dispatch("movecursor", str(cursor["x"]), str(cursor["y"]))
+
+
+def compact(mode_override=None, dry_run=False):
+    mode, keep = load_settings(mode_override)
+    monitors = query("monitors")
+    moves = plan_moves(query("workspaces"), query("clients"), monitors, load_monitor_blocks(), mode, keep)
+    if dry_run:
+        for src, dst, addresses in moves:
+            print(f"would move workspace {src} -> {dst} ({len(addresses)} window(s))")
+        if not moves:
+            print("nothing to compact")
+    elif moves:
+        apply_moves(moves, monitors)
+    return moves
+
+
+# ---------------------------------------------------------------- daemon
+
+class EchoFilter:
+    """Recognise the events caused by our own moves so they don't retrigger."""
+
+    def __init__(self):
+        self.expected = Counter()
+        self.deadline = 0.0
+
+    def expect(self, moves, now):
+        self.expected.clear()
+        for src, _, addresses in moves:
+            self.expected["destroyworkspace", str(src)] += 1
+            for address in addresses:
+                for event in ("movewindow", "movewindowv2"):
+                    self.expected[event, address.removeprefix("0x")] += 1
+        self.deadline = now + ECHO_TTL
+
+    def is_trigger(self, line, now):
+        event, sep, data = line.partition(">>")
+        if not sep or event not in TRIGGERS:
+            return False
+        key = (event, data.split(",", 1)[0])
+        if now < self.deadline and self.expected[key] > 0:
+            self.expected[key] -= 1
+            return False
+        return True
+
+
+def acquire_lock():
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "none")
+    handle = open(RUNTIME / f"omarchy-workspace-queue-{sig}.pid", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    handle.seek(0)
+    handle.truncate()
+    handle.write(f"{os.getpid()}\n")
+    handle.flush()
+    return handle
+
+
+def daemon(mode_override=None):
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        print("not inside a Hyprland session", file=sys.stderr)
+        return 1
+    lock = acquire_lock()
+    if not lock:
+        return 0  # already running
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    echoes = EchoFilter()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(RUNTIME / "hypr" / sig / ".socket2.sock"))
+        buffer, first, last, last_error = b"", None, 0.0, None
+        while True:
+            timeout = None
+            if first is not None:
+                timeout = max(0.0, min(last + DEBOUNCE, first + MAX_WAIT) - time.monotonic())
+            if select.select([sock], [], [], timeout)[0]:
+                data = sock.recv(4096)
+                if not data:
+                    return 0  # Hyprland exited
+                *lines, buffer = (buffer + data).split(b"\n")
+                now = time.monotonic()
+                for line in lines:
+                    if echoes.is_trigger(line.decode("utf-8", "replace"), now):
+                        first, last = first or now, now
+                continue
+            first = None
+            if OFF_FLAG.exists():
+                continue
+            try:
+                echoes.expect(compact(mode_override), time.monotonic())
+                last_error = None
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                if str(error) != last_error:  # say it once, not on every event
+                    last_error = str(error)
+                    print(f"compaction failed: {error}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------- CLI
+
+def set_enabled(enabled, mode_override=None):
+    OFF_FLAG.parent.mkdir(parents=True, exist_ok=True)
+    if enabled:
+        OFF_FLAG.unlink(missing_ok=True)
+    else:
+        OFF_FLAG.touch()
+    message = f"Queue workspaces {'on' if enabled else 'off'}"
+    print(message)
+    try:
+        subprocess.run(["notify-send", "-t", "2000", message], check=False, timeout=5)
+        if enabled and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            compact(mode_override)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+
+def main(argv):
+    args = list(argv)
+    mode_override = None
+    if "--mode" in args:
+        i = args.index("--mode")
+        if i + 1 >= len(args) or args[i + 1] not in MODES:
+            print(f"--mode needs one of: {', '.join(MODES)}", file=sys.stderr)
+            return 2
+        mode_override = args[i + 1]
+        del args[i:i + 2]
+    action = args[0] if len(args) == 1 else ""
+
+    if action == "daemon":
+        return daemon(mode_override)
+    if action in ("--once", "--dry-run"):
+        compact(mode_override, dry_run=action == "--dry-run")
+    elif action in ("--toggle", "--on", "--off"):
+        set_enabled(OFF_FLAG.exists() if action == "--toggle" else action == "--on", mode_override)
+    elif action == "--status":
+        mode, keep = load_settings(mode_override)
+        probe = acquire_lock()
+        if probe:
+            probe.close()
+        print(f"enabled: {'no' if OFF_FLAG.exists() else 'yes'}")
+        print(f"mode: {mode}")
+        print(f"keep: {','.join(map(str, sorted(keep))) or '-'}")
+        print(f"daemon: {'not running' if probe else 'running'}")
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 0 if action in ("-h", "--help") else 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
