@@ -10,6 +10,51 @@ Port of **Omarchy (`omacom/omarchy` `quattro` / `v4.6.2`)** desktop aesthetics, 
 >
 > **Plugins (`plugins.omarchy.org`):** `bin/omarchy-plugin` manages installing, validating, enabling/disabling in `~/.config/omarchy/shell.json`, updating, and removing plugins. Plugins on `plugins.omarchy.org` are **QML plugins for Quickshell (`omarchy-shell`)** and cannot render inside Waybar/Mako/Rofi; Quickshell is not packaged in Ubuntu 26.04.1 LTS apt repos, so rendering QML plugins requires building/installing Quickshell separately.
 
+## Universal Ubuntu & Hardware Compatibility
+
+The installer dynamically detects your OS, architecture, GPU topology, display outputs, form factor, radios, audio stack, and Hyprland version, writing machine-specific overrides into `~/.config/hypr/generated/*.conf` while keeping base configs portable.
+
+### Supported Ubuntu Releases
+| Release | Status | Notes |
+|---|---|---|
+| Ubuntu 24.04 LTS (Noble) | Supported | Uses `rofi-wayland` fallback & Hyprland version-gated gestures |
+| Ubuntu 24.10 (Oracular) | Supported | Optional unavailable packages skipped with warnings |
+| Ubuntu 25.04 (Plucky) | Supported | Version-aware apt resolution |
+| Ubuntu 25.10 (Questing) | Supported | Version-aware apt resolution |
+| Ubuntu 26.04 LTS (Resolute) | Primary Target | Full Hyprland 0.53.3+ feature set |
+| Ubuntu-based distros | Supported | Best-effort via `apt-cache` probing |
+
+### Supported Hardware Matrix (`x86_64` & `aarch64`)
+| Topology / Form Factor | Generated Overrides |
+|---|---|
+| Intel-only | Native Mesa + `LIBVA_DRIVER_NAME=iHD` (`i965` on older gens); hardware cursor enabled |
+| AMD-only | Native `amdgpu`/Mesa, zero NVIDIA env vars; hardware cursor enabled |
+| NVIDIA-only | `NVD_BACKEND`, `GSK_RENDERER=gl`, `LIBVA_DRIVER_NAME=nvidia`, `GBM_BACKEND=nvidia-drm`, `__GLX_VENDOR_LIBRARY_NAME=nvidia`, `nvidia_drm.modeset=1` check |
+| Hybrid Intel + NVIDIA | iGPU first in `AQ_DRM_DEVICES`, `AQ_MGPU_NO_EXPLICIT=1`, `AQ_NO_MODIFIERS=1`, software cursor (`use_cpu_buffer = true`), DPMS bounce |
+| Hybrid AMD + NVIDIA | AMD iGPU first in `AQ_DRM_DEVICES`, `AQ_MGPU_NO_EXPLICIT=1`, `AQ_NO_MODIFIERS=1`, software cursor (`use_cpu_buffer = true`), DPMS bounce |
+| Hybrid Intel + AMD | Native Mesa stack (`dri-intel:dri-amd`), `AQ_MGPU_NO_EXPLICIT=1` |
+| VM / Software (`virtio_gpu`, `qxl`, `vmware`, `bochs`, `llvmpipe`) | `WLR_RENDERER_ALLOW_SOFTWARE=1`, software cursor, lightweight blur/shadow/animation preset |
+| Laptop vs Desktop | Touchpad gestures & lid switch only on laptops; backlight dimming skipped without `/sys/class/backlight/*` |
+
+### Installer Flags
+```bash
+./install.sh                    # Full install with auto-detection
+./install.sh --dry-run          # Show pre-flight table & actions without modifying files
+./install.sh --skip-packages    # Fastest config/script redeploy
+./install.sh --verify-only      # Run verification checks on existing install
+./install.sh --yes              # Non-interactive confirmation
+./install.sh --uninstall        # Restore latest backup from ~/.local/state/omarchy-ubuntu/backups/
+./install.sh --gpu <auto|hybrid|nvidia>
+./install.sh --theme <name> --region <global|cn> --jis | --no-jis
+```
+
+### Rollback & Troubleshooting
+- **Restore previous configs:** `./install.sh --uninstall` restores the latest timestamped backup from `~/.local/state/omarchy-ubuntu/backups/<timestamp>/` (falls back to legacy `~/.local/state/omarchy/backups/`).
+- **Personal overrides:** Keep machine-specific edits in `~/.config/hypr/local.conf` and `~/.config/hypr/monitors.local.conf`; both are preserved across re-runs.
+- **NVIDIA black screen / tearing:** Verify `nvidia_drm.modeset=1` is enabled in your kernel cmdline (`cat /sys/module/nvidia_drm/parameters/modeset` returns `Y`) and reboot.
+- **Session selection:** Choose **Omarchy (Hyprland)** or **Hyprland** in GDM, SDDM, or LightDM.
+- **Audit report:** See [docs/compatibility-audit.md](docs/compatibility-audit.md) for the full component-by-component scan.
+
 ## What Was Adapted from `omarchy-src`
 
 Omarchy `4.0.0.alpha` targets Arch Linux with a bleeding-edge Hyprland (`0.56.2`) Lua config layer and a Quickshell desktop (`shell/`). Because Ubuntu 26.04.1 LTS natively packages **Hyprland `0.53.3+ds-4`** (`libhyprlang2`), **Waybar `0.15.0`**, **Mako `1.10.0`**, **Ghostty `1.3.0`**, **Rofi `2.0.0` (Wayland)**, and **SwayOSD `0.3.0`** (and does not package Quickshell, Walker, `pacman`, `yay`, `snapper`, or `limine`), this port translates and maps the stack cleanly:
