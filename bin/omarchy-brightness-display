@@ -48,3 +48,7 @@ case "$action" in
     fi
     ;;
 esac
+
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns osd; then
+  omarchy-osd-show brightness "$(brightnessctl -m 2>/dev/null | awk -F, 'NR==1 {sub(/%/, "", $4); print $4}')"
+fi

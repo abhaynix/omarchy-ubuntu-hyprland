@@ -22,6 +22,14 @@ fi
 [[ -n $target && -f $target ]] || exit 0
 [[ -n ${WAYLAND_DISPLAY:-} ]] || exit 0
 
+# Quickshell draws the wallpaper itself; no swaybg/mpvpaper beside it.
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns wallpaper; then
+  pkill -x swaybg 2>/dev/null || true
+  pkill -x mpvpaper 2>/dev/null || true
+  omarchy-shell background set "$target" >/dev/null 2>&1 || true
+  exit 0
+fi
+
 is_animated() {
   case "${1,,}" in
     *.mp4 | *.m4v | *.mov | *.webm | *.mkv | *.avi | *.gif) return 0 ;;

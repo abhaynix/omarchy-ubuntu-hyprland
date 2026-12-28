@@ -77,6 +77,33 @@ Omarchy `4.0.0.alpha` targets Arch Linux with a bleeding-edge Hyprland (`0.56.2`
    - Dynamic SVG app-icon retinting (`icons/papercraft`, `arcade`, `original`) and Frosted Glass CSS (`window-glassy` + `omarchy-theme-set-glass` across Waybar, Rofi, Mako, SwayOSD, Ghostty, and GTK 4.0).
    - Excluded Arch-only scripts (`pacman`, `yay`, `snapper`, `limine`, `migrations`, `arch-chroot`).
 
+## Shell Modes
+
+One owner per job. Bar, notifications, OSD, wallpaper, lock, idle and polkit run in Quickshell or in the classic stack, never both.
+
+| Mode | What runs |
+|---|---|
+| `auto` (default) | Quickshell if installed and healthy, else `classic` |
+| `quickshell` | One Quickshell process, plus a classic helper for each job it cannot cover yet |
+| `classic` | Waybar, Mako, SwayOSD, swaybg, hypridle, polkit agent; Rofi and hyprlock on demand |
+
+```bash
+omarchy-shell-switch classic     # auto | quickshell | classic | toggle
+omarchy-shell-switch status      # owner of each job
+```
+
+`OMARCHY_SHELL_MODE` overrides the saved choice (`env = OMARCHY_SHELL_MODE,classic` in `~/.config/hypr/local.conf`). `OMARCHY_NOTIFIER=omarchy` keeps the Python toast daemon (history, OTP redaction) in classic mode instead of Mako.
+
+Not covered by Quickshell in this port:
+
+- Idle: hypridle stays (the shell has no dim, DPMS or before-sleep hook).
+- Lock: hyprlock unless `/etc/pam.d/omarchy-lock-password` exists. `install.sh` does not create it.
+- Launcher and menus: Rofi. The shell's menu definition file is not ported, so its bar menu button is incomplete.
+- Some bar panels call upstream helpers that are not ported.
+- No automatic restart or fallback if Quickshell crashes mid-session; run `omarchy-shell-switch start`.
+
+Lite mode (blur, shadows, animations off, live): `~/.local/share/omarchy-ubuntu/scripts/toggle-lite-mode.sh`.
+
 ## Installation
 
 ```bash

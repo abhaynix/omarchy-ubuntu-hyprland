@@ -82,7 +82,7 @@
   "custom/dnd": {
     "exec": "omarchy-dnd-status",
     "return-type": "json",
-    "interval": 5,
+    "interval": "once",
     "signal": 8,
     "on-click": "omarchy-toggle-dnd"
   },
@@ -95,7 +95,7 @@
   "custom/notifications": {
     "exec": "omarchy-notify-daemon --status",
     "return-type": "json",
-    "interval": 10,
+    "interval": 30,
     "signal": 11,
     "on-click": "omarchy-notify-history",
     "on-click-right": "omarchy-toggle-dnd",
@@ -146,7 +146,7 @@
   "custom/network": {
     "exec": "omarchy-network-status",
     "return-type": "json",
-    "interval": 5,
+    "interval": 15,
     "signal": 14,
     "on-click": "omarchy-menu-wifi",
     "on-click-right": "nm-connection-editor"
@@ -188,7 +188,7 @@
     "format-full": "{capacity}% 󰂅",
     "tooltip-format-discharging": "{power:>1.0f}W↓ {capacity}% ({time})",
     "tooltip-format-charging": "{power:>1.0f}W↑ {capacity}% ({time})",
-    "interval": 10,
+    "interval": 30,
     "states": {
       "warning": 20,
       "critical": 10

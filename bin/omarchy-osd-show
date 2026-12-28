@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# Draw the Quickshell OSD. No-op in classic mode, where swayosd draws its own.
+# Usage: omarchy-osd-show <icon> <percent>
+
+set -euo pipefail
+
+omarchy-shell-switch owns osd || exit 0
+[[ ${2:-} =~ ^[0-9]+$ ]] || exit 0
+omarchy-shell shell summon omarchy.osd "{\"icon\":\"${1:-}\",\"value\":\"$2\"}" >/dev/null 2>&1 || true

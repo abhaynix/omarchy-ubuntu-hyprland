@@ -1,6 +1,13 @@
 #!/bin/bash
 
-# Toggle Waybar visibility
+# Toggle top bar visibility in whichever shell owns it
+
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns bar; then
+  flag="$HOME/.local/state/omarchy/toggles/bar-off"
+  mkdir -p "$(dirname "$flag")"
+  if [[ -f $flag ]]; then rm -f "$flag"; else : >"$flag"; fi
+  exec omarchy-shell omarchy.bar syncHidden
+fi
 
 if pgrep -x waybar >/dev/null 2>&1; then
   pkill -SIGUSR1 -x waybar

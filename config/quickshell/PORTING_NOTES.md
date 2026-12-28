@@ -13,4 +13,5 @@ Staged from `omacom/omarchy` (`quattro` / `shell/`) for Ubuntu 26.04.1 LTS + sto
 - `config/omarchy/shell.json` is deployed alongside this directory to `${OMARCHY_PATH}/config/omarchy/shell.json` and `${OMARCHY_PATH}/shell/` so `firstPartyPluginsDir`, `defaultsPath`, and `scan-plugins` resolve cleanly.
 
 ## Fallback
-- Waybar + Mako + Rofi + SwayOSD remain the default fallback desktop via `bin/omarchy-shell-switch`.
+- `bin/omarchy-shell-switch` defaults to `auto`: Quickshell when healthy, else the classic Waybar + Mako + Rofi stack. See "Shell Modes" in the top-level README.
+- `OMARCHY_SHELL_DISABLED_PLUGINS` (space-separated ids) turns off plugins whose job an external daemon owns.

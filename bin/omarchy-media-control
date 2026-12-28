@@ -1,0 +1,13 @@
+#!/bin/bash
+
+# Media keys: swayosd when it runs (classic), plain playerctl otherwise.
+# Usage: omarchy-media-control <play-pause|next|prev>
+
+set -euo pipefail
+
+action="${1:-play-pause}"
+if pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/null 2>&1; then
+  exec swayosd-client --playerctl "$action"
+fi
+[[ $action == "prev" ]] && action="previous"
+exec playerctl "$action"

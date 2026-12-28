@@ -5,4 +5,11 @@
 set -euo pipefail
 
 hyprctl switchxkblayout all 0 >/dev/null 2>&1 || true
+# The shell owns the lock only when its PAM file exists. Any failure or odd
+# reply falls through to hyprlock, so the session never stays unlocked.
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns lock; then
+  reply=$(timeout 3 omarchy-shell lock lock 2>/dev/null || true)
+  [[ $reply == "ok" ]] && exit 0
+fi
+
 pidof hyprlock >/dev/null 2>&1 || exec hyprlock

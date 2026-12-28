@@ -68,3 +68,13 @@ case "$action" in
     fi
     ;;
 esac
+
+# Quickshell mode: swayosd is not running, so ask the shell to draw the OSD.
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns osd; then
+  level=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
+  if [[ $level == *MUTED* ]]; then
+    omarchy-osd-show volume-muted 0
+  elif [[ -n $level ]]; then
+    omarchy-osd-show volume "$(awk '{printf "%d", $2 * 100 + 0.5}' <<<"$level")"
+  fi
+fi

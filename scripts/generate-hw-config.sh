@@ -313,7 +313,7 @@ EOF
   fi
 } >"$GEN_DIR/input.conf"
 
-# 5. Hardware-specific autostart (DPMS bounce only on hybrid NVIDIA + auto-detected polkit agent)
+# 5. Hardware-specific autostart (DPMS bounce only on hybrid NVIDIA)
 {
   printf '# Auto-generated hardware autostart (topology=%s)\n' "$GPU_TOPOLOGY"
   if [[ $GPU_TOPOLOGY == "hybrid-intel-nvidia" || $GPU_TOPOLOGY == "hybrid-amd-nvidia" ]]; then
@@ -321,13 +321,10 @@ EOF
     printf 'exec-once = sleep 1 && hyprctl dispatch dpms off && sleep 0.3 && hyprctl dispatch dpms on\n'
   fi
 
-  polkit_cmd="$(detect_polkit_cmd || true)"
-  if [[ -n $polkit_cmd ]]; then
-    printf 'exec-once = %s\n' "$polkit_cmd"
-  else
-    printf '# No polkit agent found; install hyprpolkitagent or policykit-1-gnome\n'
-  fi
 } >"$GEN_DIR/autostart-hw.conf"
+
+# Polkit agent command; omarchy-shell-switch starts it unless Quickshell owns the job.
+detect_polkit_cmd >"$GEN_DIR/polkit-agent" || true
 
 # 6. VM lightweight performance preset
 {
@@ -354,7 +351,7 @@ EOF
   printf '# Auto-generated hypridle config (backlight=%s)\n\n' "$HAS_BACKLIGHT"
   cat <<'EOF'
 general {
-    lock_cmd = pidof hyprlock || hyprlock
+    lock_cmd = omarchy-system-lock
     before_sleep_cmd = loginctl lock-session
     after_sleep_cmd = hyprctl dispatch dpms on
 }

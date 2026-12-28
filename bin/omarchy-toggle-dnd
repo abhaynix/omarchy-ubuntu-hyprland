@@ -8,6 +8,10 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 STATE_DND="$STATE_DIR/dnd"
 mkdir -p "$STATE_DIR"
 
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns notifications; then
+  exec omarchy-shell notifications toggleDnd
+fi
+
 if [[ -f "$STATE_DND" ]]; then
   rm -f "$STATE_DND"
 else

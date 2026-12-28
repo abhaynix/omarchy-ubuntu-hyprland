@@ -8,4 +8,11 @@ if pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-client >/dev/nu
   swayosd-client --input-volume mute-toggle
 else
   wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+  if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns osd; then
+    if [[ $(wpctl get-volume @DEFAULT_AUDIO_SOURCE@) == *MUTED* ]]; then
+      omarchy-osd-show mic-muted 0
+    else
+      omarchy-osd-show mic 100
+    fi
+  fi
 fi

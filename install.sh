@@ -667,7 +667,10 @@ deploy_files() {
     log "[dry-run] Would symlink bin/omarchy-* into $BIN_DIR"
   else
     mkdir -p "$DATA_DIR" "$BIN_DIR" "$FONTS_DIR"
-    rm -rf "$DATA_DIR/themes" "$DATA_DIR/templates" "$DATA_DIR/toggles" "$DATA_DIR/icons" "$DATA_DIR/assets" "$DATA_DIR/bin" "$DATA_DIR/default"
+    rm -rf "$DATA_DIR/themes" "$DATA_DIR/templates" "$DATA_DIR/toggles" "$DATA_DIR/icons" "$DATA_DIR/assets" "$DATA_DIR/bin" "$DATA_DIR/default" "$DATA_DIR/shell" "$DATA_DIR/config"
+    cp -a "$REPO_DIR/config/quickshell" "$DATA_DIR/shell"
+    mkdir -p "$DATA_DIR/config/omarchy"
+    cp -a "$REPO_DIR/config/omarchy/shell.json" "$DATA_DIR/config/omarchy/shell.json"
     cp -a "$REPO_DIR/themes" "$DATA_DIR/themes"
     cp -a "$REPO_DIR/templates" "$DATA_DIR/templates"
     cp -a "$REPO_DIR/toggles" "$DATA_DIR/toggles"

@@ -1,5 +1,11 @@
 #!/bin/bash
 set -euo pipefail
+# The Quickshell bar reorders by drag; this tool edits (and restarts) Waybar.
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns bar; then
+  notify-send "Reorder bar" "Drag the widgets on the bar." 2>/dev/null || true
+  exit 0
+fi
+
 SCRIPTS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/scripts"
 [[ -d "$SCRIPTS_DIR" ]] || SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/waybar/scripts"
 exec python3 "$SCRIPTS_DIR/bar_reorder.py" "$@"

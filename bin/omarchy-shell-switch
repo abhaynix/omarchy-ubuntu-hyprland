@@ -1,153 +1,305 @@
 #!/bin/bash
 
-# Switch between Waybar (default fallback) and Quickshell (omarchy-shell).
-# Usage: omarchy-shell-switch <waybar|quickshell|start|status|toggle>
+# Desktop shell supervisor: exactly one owner per job (bar, notifications, OSD,
+# wallpaper, lock, idle, polkit).
+#
+# Usage: omarchy-shell-switch <auto|quickshell|classic|start|status|toggle|owns JOB>
+#
+# Preference: $OMARCHY_SHELL_MODE, else the saved choice, else auto.
+#   auto        Quickshell if installed and healthy, else classic
+#   quickshell  Quickshell, plus one classic helper per job it cannot cover yet
+#   classic     Waybar + Mako + Rofi (on demand) + helpers ("waybar" is an alias)
 
 set -euo pipefail
 
 OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+export OMARCHY_PATH
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-ubuntu"
-MODE_FILE="$STATE_DIR/shell-mode"
+RUN_DIR="${XDG_RUNTIME_DIR:-$STATE_DIR}"
+PREF_FILE="$STATE_DIR/shell-mode"
+RUN_FILE="$RUN_DIR/omarchy-shell.state"
 LOG_FILE="$STATE_DIR/quickshell.log"
-mkdir -p "$STATE_DIR"
+SHELL_DIR="$OMARCHY_PATH/shell"
+LOCK_PAM="${OMARCHY_LOCK_PAM:-/etc/pam.d/omarchy-lock-password}"
+HEALTH_TRIES="${OMARCHY_SHELL_HEALTH_TRIES:-40}" # x 0.25s
+POLKIT_PATTERN='^[^ ]*(hyprpolkitagent|polkit-gnome-authentication-agent-1|polkit-kde-authentication-agent-1|lxpolkit)( |$)'
 
 QS_BIN="$(command -v quickshell || true)"
 if [[ -z $QS_BIN && -x /usr/local/bin/quickshell ]]; then
   QS_BIN="/usr/local/bin/quickshell"
 fi
 
-resolve_shell_dir() {
-  local cand
-  for cand in \
-    "$OMARCHY_PATH/shell" \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell"; do
-    if [[ -f "$cand/shell.qml" ]]; then
-      printf '%s\n' "$cand"
-      return 0
+have() { command -v "$1" >/dev/null 2>&1; }
+# Exiting and zombie processes do not count as running.
+running() { pgrep -u "$UID" -r R,S,D -x "$1" >/dev/null 2>&1; }
+# Detach a daemon without leaking the supervisor lock (fd 9) into it.
+spawn() { setsid -f "$@" >/dev/null 2>&1 </dev/null 9>&-; }
+warn() { printf 'omarchy-shell-switch: %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------- state
+
+normalize_mode() {
+  case "$1" in
+    auto | quickshell | classic) printf '%s\n' "$1" ;;
+    qs) printf 'quickshell\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+preferred_mode() {
+  local m=""
+  if [[ -n ${OMARCHY_SHELL_MODE:-} ]]; then
+    m="$OMARCHY_SHELL_MODE"
+    [[ $m == "waybar" ]] && m="classic"
+    if ! normalize_mode "$m"; then
+      warn "ignoring unknown OMARCHY_SHELL_MODE=$OMARCHY_SHELL_MODE"
+      printf 'auto\n'
     fi
+    return
+  fi
+  [[ -f $PREF_FILE ]] && m="$(tr -d '[:space:]' <"$PREF_FILE")"
+  # Older versions saved "waybar" on every start, so it is not a user choice.
+  normalize_mode "$m" || printf 'auto\n'
+}
+
+write_pref() {
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$1" >"$PREF_FILE"
+}
+
+run_value() {
+  [[ -f $RUN_FILE ]] || return 0
+  sed -n "s/^$1=//p" "$RUN_FILE"
+}
+
+write_run() {
+  mkdir -p "$RUN_DIR"
+  printf 'mode=%s\njobs=%s\n' "$1" "$2" >"$RUN_FILE"
+}
+
+# True when the live Quickshell process is the owner of a job.
+owns() {
+  [[ $(run_value mode) == "quickshell" ]] || return 1
+  [[ " $(run_value jobs) " == *" $1 "* ]] || return 1
+  pgrep -u "$UID" -f "$(qs_pattern)" >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------- processes
+
+qs_pattern() {
+  printf '(^|/)(quickshell|qs) -p %s( |$)' "${SHELL_DIR//./\\.}"
+}
+
+qs_call() {
+  timeout 3 "$QS_BIN" ipc --path "$SHELL_DIR" call "$@" 2>/dev/null
+}
+
+wait_gone() {
+  local i
+  for ((i = 0; i < 20; i++)); do
+    pgrep -u "$UID" -r R,S,D "$@" >/dev/null 2>&1 || return 0
+    sleep 0.1
   done
   return 1
 }
 
-read_mode() {
-  local m=""
-  [[ -f $MODE_FILE ]] && m="$(tr -d '[:space:]' <"$MODE_FILE")"
-  if [[ $m == "quickshell" || $m == "waybar" ]]; then
-    printf '%s\n' "$m"
-  else
-    printf 'waybar\n'
-  fi
-}
-
-write_mode() {
-  printf '%s\n' "$1" >"$MODE_FILE"
-}
-
 stop_quickshell() {
-  pkill -x quickshell >/dev/null 2>&1 || true
-  pkill -x qs >/dev/null 2>&1 || true
+  pkill -u "$UID" -f "$(qs_pattern)" 2>/dev/null || return 0
+  wait_gone -f "$(qs_pattern)" || pkill -KILL -u "$UID" -f "$(qs_pattern)" 2>/dev/null || true
 }
 
-start_waybar_stack() {
+stop_classic_ui() {
+  local p
+  for p in waybar mako swaybg mpvpaper swayosd-server; do
+    pkill -u "$UID" -x "$p" 2>/dev/null || true
+    wait_gone -x "$p" || pkill -KILL -u "$UID" -x "$p" 2>/dev/null || true
+  done
+  pkill -u "$UID" -f 'python[0-9.]* .*notify_daemon\.py' 2>/dev/null || true
+}
+
+stop_polkit_agents() {
+  have systemctl && systemctl --user stop hyprpolkitagent.service >/dev/null 2>&1 || true
+  pkill -u "$UID" -f "$POLKIT_PATTERN" 2>/dev/null || true
+}
+
+start_polkit_agent() {
+  pgrep -u "$UID" -f "$POLKIT_PATTERN" >/dev/null 2>&1 && return 0
+  local cmd="" file="$CONFIG_DIR/hypr/generated/polkit-agent"
+  [[ -f $file ]] && cmd="$(<"$file")"
+  if [[ -z $cmd ]]; then
+    warn "no polkit agent configured (run install.sh)"
+    return 0
+  fi
+  spawn bash -c "$cmd"
+}
+
+start_idle() {
+  running hypridle && return 0
+  have hypridle || { warn "hypridle missing: no idle lock"; return 0; }
+  local cfg="$CONFIG_DIR/hypr/generated/hypridle.conf"
+  if [[ -f $cfg ]]; then
+    spawn hypridle -c "$cfg"
+  else
+    spawn hypridle
+  fi
+}
+
+start_notifier() {
+  pgrep -u "$UID" -f 'notify_daemon\.py' >/dev/null 2>&1 && return 0
+  running mako && return 0
+  if [[ ${OMARCHY_NOTIFIER:-mako} != "omarchy" ]] && have mako; then
+    spawn mako
+  elif have omarchy-notify-daemon; then
+    spawn omarchy-notify-daemon
+  else
+    warn "no notification daemon found"
+  fi
+}
+
+# ---------------------------------------------------------------- modes
+
+start_classic() {
   stop_quickshell
-  if ! pgrep -x waybar >/dev/null 2>&1 && command -v waybar >/dev/null 2>&1; then
-    setsid -f waybar >/dev/null 2>&1 < /dev/null
+  write_run classic ""
+  running waybar || { have waybar && spawn waybar; } || warn "waybar missing"
+  start_notifier
+  running swayosd-server || { have swayosd-server && spawn swayosd-server; } || true
+  have omarchy-theme-bg-apply && omarchy-theme-bg-apply 9>&- >/dev/null 2>&1 || true
+  start_idle
+  start_polkit_agent
+  echo "Shell mode: classic"
+}
+
+# Returns non-zero (with Quickshell stopped) if the shell is not usable.
+try_quickshell() {
+  [[ -n $QS_BIN ]] || { warn "quickshell not installed"; return 1; }
+  [[ -f $SHELL_DIR/shell.qml ]] || { warn "$SHELL_DIR/shell.qml not found"; return 1; }
+
+  # idle: the shell's service has no DPMS/dim/before-sleep hook, so hypridle
+  # keeps the job. clipboard: bindings read cliphist, fed by wl-paste.
+  local disabled="omarchy.idle omarchy.clipboard"
+  local jobs="bar notifications osd wallpaper polkit"
+  if [[ -f $LOCK_PAM ]]; then
+    jobs+=" lock"
+  else
+    disabled+=" omarchy.lock"
   fi
-  if ! pgrep -f "omarchy-notify-daemon|notify_daemon.py" >/dev/null 2>&1; then
-    if command -v omarchy-notify-daemon >/dev/null 2>&1; then
-      setsid -f omarchy-notify-daemon >/dev/null 2>&1 < /dev/null
-    elif ! pgrep -x mako >/dev/null 2>&1 && command -v mako >/dev/null 2>&1; then
-      setsid -f mako >/dev/null 2>&1 < /dev/null
+
+  # Stop competitors first so the shell can claim the D-Bus names.
+  stop_quickshell
+  stop_classic_ui
+  stop_polkit_agents
+
+  mkdir -p "$STATE_DIR"
+  : >"$LOG_FILE"
+  OMARCHY_SHELL_DISABLED_PLUGINS="$disabled" setsid -f "$QS_BIN" -p "$SHELL_DIR" \
+    >"$LOG_FILE" 2>&1 </dev/null 9>&-
+
+  local i targets="" healthy=false
+  for ((i = 0; i < HEALTH_TRIES; i++)); do
+    sleep 0.25
+    [[ $(qs_call shell ping || true) == *ok* ]] || continue
+    targets="$(timeout 3 "$QS_BIN" ipc --path "$SHELL_DIR" show 2>/dev/null || true)"
+    if grep -q 'target omarchy\.bar$' <<<"$targets" &&
+      grep -q 'target notifications$' <<<"$targets" &&
+      grep -q 'target background$' <<<"$targets"; then
+      healthy=true
+      break
     fi
+  done
+
+  if [[ $healthy != true ]]; then
+    warn "Quickshell is not healthy, see $LOG_FILE"
+    stop_quickshell
+    return 1
   fi
-  if ! pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-server >/dev/null 2>&1; then
-    setsid -f swayosd-server >/dev/null 2>&1 < /dev/null
-  fi
-  write_mode "waybar"
-  echo "Shell mode: waybar"
+
+  # A D-Bus activated mako may have started while the shell was loading.
+  pkill -u "$UID" -x mako 2>/dev/null || true
+
+  local registered=false
+  for ((i = 0; i < 12; i++)); do
+    if grep -q 'omarchy polkit agent registered' "$LOG_FILE"; then
+      registered=true
+      break
+    fi
+    sleep 0.25
+  done
+  [[ $registered == true ]] || jobs="${jobs/ polkit/}"
+
+  write_run quickshell "$jobs"
 }
 
 start_quickshell() {
-  if [[ -z $QS_BIN ]]; then
-    echo "Error: quickshell binary not found. Falling back to waybar." >&2
-    start_waybar_stack
+  try_quickshell || return 1
+  owns polkit || start_polkit_agent
+  start_idle
+  echo "Shell mode: quickshell"
+  owns lock || echo "  lock: hyprlock on demand (no $LOCK_PAM)"
+  owns polkit || echo "  polkit: classic agent (shell did not register)"
+  echo "  idle: hypridle | launcher and menus: rofi on demand"
+}
+
+apply_mode() {
+  # Never tear down a process that may be holding the session lock.
+  if [[ -n $QS_BIN ]] && owns lock && [[ $(qs_call lock isLocked || true) == "true" ]]; then
+    warn "session is locked; not switching"
     return 1
   fi
-
-  local shell_dir
-  if ! shell_dir="$(resolve_shell_dir)"; then
-    echo "Error: shell.qml not found. Falling back to waybar." >&2
-    start_waybar_stack
-    return 1
-  fi
-
-  # Launch Quickshell and verify it stays alive before stopping Waybar/Mako
-  stop_quickshell
-  : >"$LOG_FILE"
-  OMARCHY_PATH="$OMARCHY_PATH" setsid -f "$QS_BIN" -p "$shell_dir" >"$LOG_FILE" 2>&1 < /dev/null
-  sleep 2
-
-  if ! pgrep -x quickshell >/dev/null 2>&1; then
-    echo "Error: Quickshell failed to stay alive. See $LOG_FILE; reverting to waybar." >&2
-    cat "$LOG_FILE" >&2 || true
-    start_waybar_stack
-    return 1
-  fi
-
-  # Healthy: stop conflicting Waybar/Mako/notify-daemon
-  pkill -x waybar >/dev/null 2>&1 || true
-  pkill -x mako >/dev/null 2>&1 || true
-  pkill -f "notify_daemon.py" >/dev/null 2>&1 || true
-  if ! pgrep -x swayosd-server >/dev/null 2>&1 && command -v swayosd-server >/dev/null 2>&1; then
-    setsid -f swayosd-server >/dev/null 2>&1 < /dev/null
-  fi
-  write_mode "quickshell"
-  echo "Shell mode: quickshell ($shell_dir)"
+  case "$1" in
+    classic) start_classic ;;
+    auto | quickshell)
+      start_quickshell && return 0
+      start_classic
+      [[ $1 == "auto" ]] # an explicit request that fell back is a failure
+      ;;
+  esac
 }
 
 show_status() {
-  local mode qs_pid wb_pid qs_ver
-  mode="$(read_mode)"
-  qs_pid="$(pgrep -x quickshell 2>/dev/null | tr '\n' ' ' || true)"
-  wb_pid="$(pgrep -x waybar 2>/dev/null | tr '\n' ' ' || true)"
-  if [[ -n $QS_BIN ]]; then
-    qs_ver="$("$QS_BIN" --version 2>/dev/null | head -n1 || echo unknown)"
-  else
-    qs_ver="not installed"
-  fi
-  echo "Configured mode : $mode"
-  echo "Quickshell PID  : ${qs_pid:-not running}"
-  echo "Waybar PID      : ${wb_pid:-not running}"
-  echo "Quickshell ver  : $qs_ver"
+  local job
+  echo "Preference : $(preferred_mode)"
+  echo "Running    : $(run_value mode)"
+  for job in bar notifications osd wallpaper lock polkit idle; do
+    if owns "$job"; then
+      echo "  $job: quickshell"
+    else
+      echo "  $job: classic"
+    fi
+  done
+}
+
+locked_apply() {
+  mkdir -p "$RUN_DIR"
+  exec 9>"$RUN_DIR/omarchy-shell.lock"
+  flock -w 30 9 || { warn "another switch is in progress"; return 1; }
+  apply_mode "$1"
 }
 
 cmd="${1:-start}"
 case "$cmd" in
-  waybar)
-    start_waybar_stack
+  auto | quickshell | qs | classic | waybar)
+    mode="$cmd"
+    [[ $mode == "waybar" ]] && mode="classic"
+    mode="$(normalize_mode "$mode")"
+    write_pref "$mode"
+    [[ -z ${OMARCHY_SHELL_MODE:-} ]] ||
+      warn "OMARCHY_SHELL_MODE=$OMARCHY_SHELL_MODE still wins at next login"
+    locked_apply "$mode"
     ;;
-  quickshell | qs)
-    start_quickshell
-    ;;
-  start)
-    if [[ "$(read_mode)" == "quickshell" ]]; then
-      start_quickshell || true
-    else
-      start_waybar_stack
-    fi
-    ;;
+  start) locked_apply "$(preferred_mode)" ;;
   toggle)
-    if [[ "$(read_mode)" == "quickshell" ]]; then
-      start_waybar_stack
+    if [[ $(run_value mode) == "quickshell" ]]; then
+      exec "$0" classic
     else
-      start_quickshell
+      exec "$0" quickshell
     fi
     ;;
-  status)
-    show_status
-    ;;
+  owns) owns "${2:?job name required}" ;;
+  status) show_status ;;
   *)
-    echo "Usage: omarchy-shell-switch <waybar|quickshell|start|status|toggle>" >&2
+    echo "Usage: omarchy-shell-switch <auto|quickshell|classic|start|status|toggle|owns JOB>" >&2
     exit 1
     ;;
 esac

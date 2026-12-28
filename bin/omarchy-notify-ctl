@@ -1,0 +1,30 @@
+#!/bin/bash
+
+# Route notification actions to whichever daemon owns notifications.
+# Usage: omarchy-notify-ctl <invoke|dismiss|dismiss-all|history>
+
+set -euo pipefail
+
+action="${1:-}"
+case "$action" in
+  invoke) method=act ;;
+  dismiss) method=dismissOne ;;
+  dismiss-all) method=dismissAll ;;
+  history) method=showHistory ;;
+  *) echo "Usage: omarchy-notify-ctl <invoke|dismiss|dismiss-all|history>" >&2; exit 1 ;;
+esac
+
+if omarchy-shell-switch owns notifications; then
+  exec omarchy-shell notifications "$method"
+fi
+
+case "$action" in
+  invoke) makoctl invoke || makoctl dismiss ;;
+  dismiss) makoctl dismiss ;;
+  dismiss-all) makoctl dismiss -a ;;
+  history)
+    # mako keeps its own history; the Omarchy daemon has a history window.
+    if pgrep -x mako >/dev/null 2>&1; then exec makoctl restore; fi
+    exec omarchy-notify-history
+    ;;
+esac

@@ -1,2 +1,6 @@
 #!/bin/bash
+# Quickshell ships its own dock; do not start a second one.
+if command -v omarchy-shell-switch >/dev/null 2>&1 && omarchy-shell-switch owns bar; then
+  exec omarchy-shell omarchy.dock apps
+fi
 exec python3 "$HOME/.config/waybar/scripts/dock.py" "$@"

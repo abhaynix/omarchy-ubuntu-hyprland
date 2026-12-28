@@ -173,6 +173,9 @@ QtObject {
   }
 
   function isDisabled(config, id) {
+    // omarchy-shell-switch hands jobs to external daemons without editing shell.json.
+    var external = String(Quickshell.env("OMARCHY_SHELL_DISABLED_PLUGINS") || "").split(" ")
+    if (external.indexOf(Util.canonicalWidgetId(String(id))) !== -1) return true
     return Util.isPlainObject(config) && Array.isArray(config.disabledPlugins)
       && config.disabledPlugins.indexOf(Util.canonicalWidgetId(String(id))) !== -1
   }

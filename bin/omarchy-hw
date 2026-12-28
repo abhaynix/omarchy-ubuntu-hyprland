@@ -35,6 +35,8 @@ kbd_backlight() {
     local prog
     prog=$(awk -v c="$cur" -v m="$max" 'BEGIN{printf "%.2f", (m>0 ? c/m : 0)}')
     swayosd-client --custom-icon keyboard-brightness-symbolic --custom-progress "$prog" >/dev/null 2>&1 || true
+  elif command -v omarchy-shell-switch >/dev/null 2>&1; then
+    omarchy-osd-show keyboard "$((max > 0 ? cur * 100 / max : 0))"
   fi
 }
 
