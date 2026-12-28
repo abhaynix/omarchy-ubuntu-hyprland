@@ -51,7 +51,7 @@ Item {
 
   Behavior on presence {
     NumberAnimation {
-      duration: root.opened ? Style.duration(250) : Style.duration(170)
+      duration: root.opened ? Style.duration(200) : Style.duration(140)
       easing.type: Easing.Bezier
       easing.bezierCurve: Style.easeOut
     }

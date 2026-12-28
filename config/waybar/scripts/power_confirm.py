@@ -29,14 +29,15 @@ def load_theme_colors() -> dict[str, str]:
         "accent": "#7aa2f7",
         "red": "#f7768e",
     }
-    colors_path = STATE_DIR / "current" / "theme" / "colors.toml"
+    colors_path = STATE_DIR / "current" / "theme" / "tokens.toml"
     if not colors_path.is_file():
         return defaults
     try:
         with colors_path.open("rb") as fh:
             data = tomllib.load(fh)
-        for key in list(defaults):
-            val = data.get(key)
+        tokens = {"background": "bg_base", "foreground": "fg_primary", "accent": "accent_text", "red": "error_text"}
+        for key, token in tokens.items():
+            val = data.get(token)
             if isinstance(val, str) and val.startswith("#") and len(val) in (4, 7):
                 defaults[key] = val
     except Exception:

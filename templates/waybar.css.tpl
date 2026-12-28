@@ -11,3 +11,6 @@
 @define-color blue {{ blue }};
 @define-color magenta {{ magenta }};
 @define-color cyan {{ cyan }};
+@define-color accent_text {{ accent_text }};
+@define-color warning_text {{ warning_text }};
+@define-color error_text {{ error_text }};

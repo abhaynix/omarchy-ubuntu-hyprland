@@ -31,29 +31,36 @@ window#waybar {
 }
 
 #custom-omarchy:hover {
-  color: @accent;
+  color: @accent_text;
 }
 
 #workspaces button {
   all: initial;
-  padding: 0 6px;
-  margin: 0 1.5px;
+  padding: 0 8px;
+  margin: 0;
   min-width: 9px;
   color: @foreground;
-  opacity: 0.7;
+  opacity: 0.75;
+  border-bottom: 2px solid transparent;
+  transition: color 120ms ease-out, opacity 120ms ease-out, border-color 120ms ease-out;
+}
+
+#workspaces button:hover {
+  opacity: 1.0;
 }
 
 #workspaces button.active {
-  color: @accent;
+  color: @accent_text;
   opacity: 1.0;
 }
 
 #workspaces button.empty {
-  opacity: 0.35;
+  opacity: 0.4;
 }
 
 #workspaces button.urgent {
-  color: @urgent;
+  color: @error_text;
+  border-bottom-color: @error_text;
   opacity: 1.0;
 }
 
@@ -64,13 +71,13 @@ window#waybar {
 }
 
 #clock {
-  margin: 0 6px;
-  padding: 0 6px;
+  margin: 0 8px;
+  padding: 0 4px;
 }
 
 #custom-dnd.active {
-  color: @urgent;
-  margin-left: 6px;
+  color: @error_text;
+  margin-left: 8px;
 }
 
 #tray,
@@ -88,11 +95,11 @@ window#waybar {
 #custom-agents,
 #custom-power {
   min-width: 12px;
-  margin: 0 7.5px;
+  margin: 0 8px;
 }
 
 #custom-reminders.active {
-  color: @accent;
+  color: @accent_text;
 }
 
 #mpris.paused {
@@ -100,7 +107,7 @@ window#waybar {
 }
 
 #custom-notifications.unread {
-  color: @accent;
+  color: @accent_text;
 }
 
 #custom-power {
@@ -108,19 +115,19 @@ window#waybar {
 }
 
 #custom-power:hover {
-  color: @urgent;
+  color: @error_text;
 }
 
 #pulseaudio.muted {
-  color: @urgent;
+  color: @error_text;
 }
 
 #battery.warning {
-  color: @yellow;
+  color: @warning_text;
 }
 
 #battery.critical {
-  color: @urgent;
+  color: @error_text;
 }
 
 tooltip {

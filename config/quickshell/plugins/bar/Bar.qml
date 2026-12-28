@@ -101,7 +101,7 @@ Item {
   }
 
   // 0 with the console up, 1 with it down, on the console's own slide timing
-  // (qconsole.lua: specialWorkspaceIn speed 3, Out speed 2, easeOutQuint, which
+  // (qconsole.lua: specialWorkspaceIn speed 1.8, Out speed 1.4, easeOutQuint, which
   // Style.easeOut matches). The fill and the text both follow it, with the
   // bar's and every label's own color fades held off meanwhile: stacked, those
   // chase each other and leave text trailing well behind the icons.
@@ -109,7 +109,7 @@ Item {
   Behavior on consoleBlend {
     NumberAnimation {
       id: consoleBlendAnimation
-      duration: Style.duration(root.consoleShown ? 300 : 200)
+      duration: Style.duration(root.consoleShown ? 180 : 140)
       easing.type: Easing.Bezier
       easing.bezierCurve: Style.easeOut
     }
