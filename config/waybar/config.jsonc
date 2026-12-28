@@ -134,6 +134,7 @@
   "bluetooth": {
     "format": "󰂯",
     "format-disabled": "󰂲",
+    "format-no-controller": "",
     "format-connected": "󰂱 {num_connections}",
     "tooltip-format": "Bluetooth: {controller_alias}\n{num_connections} connected",
     "tooltip-format-connected": "{device_enumerate}",
