@@ -1,0 +1,32 @@
+#!/bin/bash
+
+# Thin CLI wrapper forwarding `omarchy-shell <target> <method> [args...]`
+# to the running Quickshell instance (`quickshell ipc --path ... call`).
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+SHELL_DIR="$OMARCHY_PATH/shell"
+QS_BIN="$(command -v quickshell || true)"
+if [[ -z $QS_BIN && -x /usr/local/bin/quickshell ]]; then
+  QS_BIN="/usr/local/bin/quickshell"
+fi
+
+if [[ -z $QS_BIN ]]; then
+  echo "Error: quickshell binary not found." >&2
+  exit 1
+fi
+
+if (( $# == 0 )); then
+  exec "$QS_BIN" -p "$SHELL_DIR"
+fi
+
+case "$1" in
+  reload)
+    shift
+    exec "$QS_BIN" ipc --path "$SHELL_DIR" call shell reload "$@"
+    ;;
+  *)
+    exec "$QS_BIN" ipc --path "$SHELL_DIR" call "$@"
+    ;;
+esac
