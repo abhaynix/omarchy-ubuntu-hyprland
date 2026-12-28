@@ -18,6 +18,7 @@ show_appearance() {
   choice=$(rofi_pick "Appearance" \
     "󰸌  Theme Switcher" \
     "  Background Picker" \
+    "󰸉  Manage Theme Wallpapers" \
     "  Next Background" \
     "󰍜  Toggle Top Bar (Waybar)" \
     "  Toggle Window Gaps" \
@@ -27,6 +28,7 @@ show_appearance() {
   case "$choice" in
     *"Theme Switcher") exec "$OMARCHY_PATH/bin/omarchy-theme-switcher" ;;
     *"Background Picker") exec "$OMARCHY_PATH/bin/omarchy-theme-bg-switcher" ;;
+    *"Manage Theme Wallpapers") exec "$OMARCHY_PATH/bin/omarchy-theme-bg-manage" gui ;;
     *"Next Background") exec "$OMARCHY_PATH/bin/omarchy-theme-bg-next" ;;
     *"Toggle Top Bar"*) exec "$OMARCHY_PATH/bin/omarchy-toggle-bar" ;;
     *"Toggle Window Gaps") exec "$OMARCHY_PATH/bin/omarchy-hyprland-window-gaps-toggle" ;;

@@ -62,9 +62,21 @@ fi
 
 # Ensure theme has at least one background image
 user_bg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$THEME_NAME"
+has_bg_media() {
+  local dir="$1"
+  [[ -d $dir ]] && [[ -n $(find -L "$dir" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.webp' -o -iname '*.bmp' \
+       -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+    -print -quit 2>/dev/null || true) ]]
+}
+
 search_dirs=()
-[[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
-[[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+if [[ -f $user_bg_dir/.replace-defaults ]] && has_bg_media "$user_bg_dir"; then
+  search_dirs+=("$user_bg_dir")
+else
+  [[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
+  [[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+fi
 
 if (( ${#search_dirs[@]} == 0 )) || [[ -z $(find -L "${search_dirs[@]}" -maxdepth 1 -type f \
   \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.webp' -o -iname '*.bmp' \
@@ -75,8 +87,12 @@ fi
 
 # Pick background image or video
 search_dirs=()
-[[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
-[[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+if [[ -f $user_bg_dir/.replace-defaults ]] && has_bg_media "$user_bg_dir"; then
+  search_dirs+=("$user_bg_dir")
+else
+  [[ -d $user_bg_dir ]] && search_dirs+=("$user_bg_dir")
+  [[ -d $NEXT_THEME_PATH/backgrounds ]] && search_dirs+=("$NEXT_THEME_PATH/backgrounds")
+fi
 
 backgrounds=()
 if (( ${#search_dirs[@]} > 0 )); then
@@ -124,6 +140,15 @@ if [[ -x $OMARCHY_PATH/bin/omarchy-theme-set-icons ]]; then
   else
     "$OMARCHY_PATH/bin/omarchy-theme-set-icons" >/dev/null 2>&1 &
   fi
+fi
+
+# Notify running Quickshell so its UI colors and accent update live
+if [[ ${OMARCHY_THEME_HEADLESS:-} != "1" ]] && pgrep -x quickshell >/dev/null 2>&1 && [[ -x $OMARCHY_PATH/bin/omarchy-shell ]]; then
+  colors_b64=""
+  shell_b64=""
+  [[ -f $CURRENT_THEME_PATH/colors.toml ]] && colors_b64=$(base64 -w0 "$CURRENT_THEME_PATH/colors.toml" 2>/dev/null || true)
+  [[ -f $CURRENT_THEME_PATH/shell.toml ]] && shell_b64=$(base64 -w0 "$CURRENT_THEME_PATH/shell.toml" 2>/dev/null || true)
+  "$OMARCHY_PATH/bin/omarchy-shell" shell applyTheme "$colors_b64" "$shell_b64" >/dev/null 2>&1 || true
 fi
 
 if [[ ${OMARCHY_THEME_HEADLESS:-} == "1" ]]; then

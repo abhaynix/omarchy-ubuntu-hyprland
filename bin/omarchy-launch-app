@@ -1,0 +1,17 @@
+#!/bin/bash
+
+# Fast desktop application launcher wrapper for Omarchy Quickshell on Ubuntu.
+# Strips an optional leading "--" and immediately execs the target command.
+
+set -euo pipefail
+
+if [[ ${1:-} == "--" ]]; then
+  shift
+fi
+
+if (( $# == 0 )); then
+  echo "Usage: omarchy-launch-app [--] <command> [args...]" >&2
+  exit 1
+fi
+
+exec "$@"
