@@ -1,362 +1,263 @@
 #!/bin/bash
+# Read-only hardware/OS detection. Source it and call detect_all, or run it to
+# print the summary (--table) or KEY=value facts (--env). SYSFS_ROOT, DEV_ROOT, PROC_ROOT, ETC_ROOT, VIRT_OVERRIDE
+# and HYPR_VERSION_OVERRIDE allow mocked inputs.
+# shellcheck disable=SC2034  # variables are read by the scripts that source this file
 
-# Detect OS, architecture, GPU topology (filtering simpledrm/simple-framebuffer),
-# form factor, laptop hardware, audio stack, display manager, and Hyprland version.
-# Usage: scripts/detect-system.sh [--env | --table]
+_first_line() { [[ -r $1 ]] && head -n1 "$1" 2>/dev/null || true; }
+_link_name() { [[ -e $1 || -L $1 ]] && basename "$(readlink -f "$1")" || true; }
 
-set -euo pipefail
-
-MODE="env"
-while (( $# > 0 )); do
-  case "$1" in
-    --env)   MODE="env"; shift ;;
-    --table) MODE="table"; shift ;;
-    -h|--help)
-      echo "Usage: scripts/detect-system.sh [--env | --table]"
-      exit 0
-      ;;
-    *)
-      echo "Unknown option: $1" >&2
-      exit 1
-      ;;
+detect_os() {
+  local f="${ETC_ROOT:-/etc}/os-release" key val
+  OS_ID=unknown OS_LIKE="" OS_VERSION_ID="" OS_CODENAME="" UBUNTU_BASE="" OS_PRETTY=unknown
+  if [[ -r $f ]]; then
+    while IFS='=' read -r key val; do
+      val="${val%\"}" val="${val#\"}"
+      case $key in
+        ID) OS_ID=$val ;; ID_LIKE) OS_LIKE=$val ;; VERSION_ID) OS_VERSION_ID=$val ;;
+        VERSION_CODENAME) OS_CODENAME=$val ;; UBUNTU_CODENAME) UBUNTU_BASE=$val ;;
+        PRETTY_NAME) OS_PRETTY=$val ;;
+      esac
+    done <"$f"
+  fi
+  UBUNTU_BASE=${UBUNTU_BASE:-$OS_CODENAME}
+  KERNEL=$(uname -r)
+  ARCH=${ARCH_OVERRIDE:-$(uname -m)}
+  case $ARCH in
+    x86_64) MULTIARCH=x86_64-linux-gnu ;;
+    aarch64 | arm64) ARCH=aarch64 MULTIARCH=aarch64-linux-gnu ;;
+    *) MULTIARCH="$ARCH-linux-gnu" ;;
   esac
-done
+}
 
-# OS detection
-OS_ID="unknown"
-OS_VERSION_ID="unknown"
-OS_CODENAME="unknown"
-OS_PRETTY_NAME="Unknown Linux"
-if [[ -r /etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  source /etc/os-release
-  OS_ID="${ID:-unknown}"
-  OS_VERSION_ID="${VERSION_ID:-unknown}"
-  OS_CODENAME="${VERSION_CODENAME:-${UBUNTU_CODENAME:-unknown}}"
-  OS_PRETTY_NAME="${PRETTY_NAME:-$OS_ID $OS_VERSION_ID}"
-fi
-
-KERNEL_VERSION="$(uname -r 2>/dev/null || echo unknown)"
-ARCH="$(uname -m 2>/dev/null || echo unknown)"
-
-# Hyprland version detection
-HYPRLAND_VERSION="${OMARCHY_MOCK_HYPRLAND_VERSION:-}"
-if [[ -z $HYPRLAND_VERSION ]] && command -v hyprctl >/dev/null 2>&1; then
-  HYPRLAND_VERSION="$(hyprctl version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-fi
-if [[ -z $HYPRLAND_VERSION ]] && command -v Hyprland >/dev/null 2>&1; then
-  HYPRLAND_VERSION="$(Hyprland --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-fi
-HYPRLAND_MAJOR=0
-HYPRLAND_MINOR=0
-if [[ $HYPRLAND_VERSION =~ ^([0-9]+)\.([0-9]+) ]]; then
-  HYPRLAND_MAJOR="${BASH_REMATCH[1]}"
-  HYPRLAND_MINOR="${BASH_REMATCH[2]}"
-fi
-
-# VM detection
-IS_VM=false
-VM_TYPE="none"
-if [[ -n ${OMARCHY_MOCK_VM_TYPE:-} ]]; then
-  VM_TYPE="$OMARCHY_MOCK_VM_TYPE"
-  [[ $VM_TYPE != "none" ]] && IS_VM=true
-elif command -v systemd-detect-virt >/dev/null 2>&1; then
-  virt="$(systemd-detect-virt --vm 2>/dev/null || true)"
-  if [[ -n $virt && $virt != "none" ]]; then
-    IS_VM=true
-    VM_TYPE="$virt"
+detect_hypr_version() {
+  HYPR_VERSION=${HYPR_VERSION_OVERRIDE-}
+  [[ -n ${HYPR_VERSION_OVERRIDE+x} ]] && return 0
+  if command -v Hyprland >/dev/null 2>&1; then
+    HYPR_VERSION=$(dpkg-query -W -f='${Version}' hyprland 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1 || true)
+    [[ -n $HYPR_VERSION ]] ||
+      HYPR_VERSION=$(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}" Hyprland --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
   fi
-fi
+}
 
-# GPU & DRM detection (filtering out simple-framebuffer / simpledrm)
-PCI_DIR="${OMARCHY_MOCK_SYS_PCI:-/sys/bus/pci/devices}"
-DRI_BY_PATH="${OMARCHY_MOCK_DRI_BY_PATH:-/dev/dri/by-path}"
+version_ge() { [[ -n $1 ]] && [[ $(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1) == "$2" ]]; }
 
-HAS_INTEL=false
-HAS_AMD=false
-HAS_NVIDIA=false
-HAS_VM_GPU=false
-NVIDIA_GSP=false
-NVIDIA_IS_DISPLAY=false
-INTEL_IS_DISPLAY=false
-AMD_IS_DISPLAY=false
-INTEL_CARD_PATH=""
-AMD_CARD_PATH=""
-NVIDIA_CARD_PATH=""
-VM_CARD_PATH=""
-INTEL_VAAPI_DRIVER="iHD"
-
-is_simple_drm_card() {
-  local card_path="$1"
-  local real_dev card_name uevent driver_link drv
-  real_dev="$(readlink -f "$card_path" 2>/dev/null || true)"
-  [[ -n $real_dev ]] || return 1
-  card_name="$(basename "$real_dev")"
-  uevent="/sys/class/drm/$card_name/device/uevent"
-  driver_link="/sys/class/drm/$card_name/device/driver"
-  if [[ -r $uevent ]] && grep -qiE 'simple-framebuffer|simpledrm' "$uevent" 2>/dev/null; then
-    return 0
+detect_virt() {
+  if [[ -n ${VIRT_OVERRIDE-} ]]; then
+    VIRT=$VIRT_OVERRIDE
+  else
+    VIRT=$(systemd-detect-virt --vm 2>/dev/null || true)
+    VIRT=${VIRT:-none}
   fi
-  if [[ -L $driver_link ]]; then
-    drv="$(basename "$(readlink -f "$driver_link" 2>/dev/null || true)")"
-    [[ $drv == "simple-framebuffer" || $drv == "simpledrm" ]] && return 0
+}
+
+# Parallel arrays, one entry per usable DRM card.
+detect_gpus() {
+  local sys="${SYSFS_ROOT:-/sys}" dev="${DEV_ROOT:-/dev}" c name drv ven link bp conn
+  GPU_CARD=() GPU_VENDOR=() GPU_DRIVER=() GPU_PATH=() GPU_BOOT=() GPU_OUTPUTS=() GPU_SLOT=() GPU_DEVICE=()
+  for c in "$sys"/class/drm/card*; do
+    name=${c##*/}
+    [[ $name =~ ^card[0-9]+$ ]] || continue
+    drv=$(_link_name "$c/device/driver")
+    link=$(readlink -f "$c/device" 2>/dev/null || true)
+    case "$drv:$link" in
+      simple-framebuffer:* | simpledrm:* | efifb:* | vesa-framebuffer:* | *:*simple-framebuffer*) continue ;;
+    esac
+    case $(_first_line "$c/device/vendor") in
+      0x8086) ven=intel ;; 0x1002) ven=amd ;; 0x10de) ven=nvidia ;; *) ven=other ;;
+    esac
+    case $drv in
+      virtio_gpu | virtio-pci | qxl | vmwgfx | bochs | bochs-drm | vboxvideo | hyperv_drm | cirrus | cirrus-qemu) ven=virtual ;;
+    esac
+    case $(_first_line "$c/device/vendor") in
+      0x1af4 | 0x1b36 | 0x15ad | 0x1234 | 0x80ee) ven=virtual ;;
+    esac
+    bp="$dev/dri/$name"
+    for link in "$dev"/dri/by-path/*-card; do
+      [[ -e $link && $(basename "$(readlink -f "$link")") == "$name" ]] && { bp=$link; break; }
+    done
+    conn=""
+    for link in "$c/$name"-* "$sys/class/drm/$name"-*; do
+      [[ -r $link/status && $(<"$link/status") == connected ]] || continue
+      [[ " $conn " == *" ${link##*/"$name"-} "* ]] || conn+="${conn:+ }${link##*/"$name"-}"
+    done
+    GPU_CARD+=("$name") GPU_VENDOR+=("$ven") GPU_DRIVER+=("${drv:-none}") GPU_PATH+=("$bp")
+    GPU_BOOT+=("$(_first_line "$c/device/boot_vga")") GPU_OUTPUTS+=("$conn")
+    GPU_DEVICE+=("$(_first_line "$c/device/device")")
+    GPU_SLOT+=("$(basename "$(readlink -f "$c/device" 2>/dev/null)" 2>/dev/null || true)")
+  done
+
+  # NVIDIA hardware with no DRM node (driver missing) is only visible to lspci.
+  local lspci_out=""
+  if [[ -n ${LSPCI_CMD-} ]]; then
+    lspci_out=$($LSPCI_CMD 2>/dev/null || true)
+  elif command -v lspci >/dev/null 2>&1; then
+    lspci_out=$(lspci -Dnn 2>/dev/null || true)
   fi
+  LSPCI_HAS_NVIDIA=false LSPCI_HAS_INTEL=false
+  grep -E '\[03[0-9a-f]{2}\]' <<<"$lspci_out" | grep -q '\[10de:' && LSPCI_HAS_NVIDIA=true
+  grep -E '\[03[0-9a-f]{2}\]' <<<"$lspci_out" | grep -q '\[8086:' && LSPCI_HAS_INTEL=true
+  return 0
+}
+
+# Index of the first card of a vendor, or nothing.
+gpu_index() {
+  local i
+  for i in "${!GPU_VENDOR[@]}"; do
+    [[ ${GPU_VENDOR[i]} == "$1" ]] && { echo "$i"; return 0; }
+  done
   return 1
 }
 
-shopt -s nullglob
-for dev in "$PCI_DIR"/*; do
-  [[ -f $dev/class ]] || continue
-  class_hex="$(<"$dev/class")"
-  [[ $class_hex == 0x03* ]] || continue
-  vendor="$(<"$dev/vendor")"
-  device_id="0x0000"
-  [[ -f $dev/device ]] && device_id="$(<"$dev/device")"
-  bdf="$(basename "$dev")"
-  boot_vga=0
-  [[ -f $dev/boot_vga ]] && boot_vga="$(<"$dev/boot_vga")"
-  drv=""
-  [[ -L $dev/driver ]] && drv="$(basename "$(readlink -f "$dev/driver" 2>/dev/null || true)")"
-
-  card_candidate=""
-  if [[ -e "$DRI_BY_PATH/pci-${bdf}-card" ]]; then
-    if ! is_simple_drm_card "$DRI_BY_PATH/pci-${bdf}-card"; then
-      card_candidate="$DRI_BY_PATH/pci-${bdf}-card"
-    fi
-  fi
-
-  case "$vendor" in
-    0x10de)
-      HAS_NVIDIA=true
-      if (( device_id >= 0x1e00 )); then
-        NVIDIA_GSP=true
-      fi
-      (( boot_vga == 1 )) && NVIDIA_IS_DISPLAY=true
-      [[ -n $card_candidate && -z $NVIDIA_CARD_PATH ]] && NVIDIA_CARD_PATH="$card_candidate"
-      ;;
-    0x8086)
-      HAS_INTEL=true
-      (( boot_vga == 1 )) && INTEL_IS_DISPLAY=true
-      [[ -n $card_candidate && -z $INTEL_CARD_PATH ]] && INTEL_CARD_PATH="$card_candidate"
-      # Older Intel gens (pre-Broadwell, device_id < 0x1600) use i965
-      if (( device_id > 0 && device_id < 0x1600 )); then
-        INTEL_VAAPI_DRIVER="i965"
-      fi
-      ;;
-    0x1002)
-      HAS_AMD=true
-      (( boot_vga == 1 )) && AMD_IS_DISPLAY=true
-      [[ -n $card_candidate && -z $AMD_CARD_PATH ]] && AMD_CARD_PATH="$card_candidate"
-      ;;
-    0x1af4|0x1b36|0x15ad|0x1234|0x80ee)
-      HAS_VM_GPU=true
-      [[ -n $card_candidate && -z $VM_CARD_PATH ]] && VM_CARD_PATH="$card_candidate"
-      if [[ $IS_VM == false && -n $drv ]]; then
-        case "$drv" in
-          virtio-pci|virtio_gpu|qxl|vmwgfx|bochs-drm|vboxvideo)
-            IS_VM=true
-            VM_TYPE="$drv"
-            ;;
-        esac
-      fi
-      ;;
-  esac
-done
-
-# Detect nvidia_drm.modeset=1
-NVIDIA_MODESET="unknown"
-if [[ $HAS_NVIDIA == true ]]; then
-  if [[ -r /sys/module/nvidia_drm/parameters/modeset ]]; then
-    val="$(< /sys/module/nvidia_drm/parameters/modeset)"
-    if [[ $val == "Y" || $val == "1" ]]; then
-      NVIDIA_MODESET="enabled"
-    else
-      NVIDIA_MODESET="disabled"
-    fi
-  elif [[ -r /proc/cmdline ]] && grep -qE '(^|[[:space:]])nvidia_drm\.modeset=1([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
-    NVIDIA_MODESET="enabled"
-  else
-    NVIDIA_MODESET="missing"
-  fi
-fi
-
-# Classify GPU topology
-if [[ -n ${OMARCHY_MOCK_GPU_TOPOLOGY:-} ]]; then
-  GPU_TOPOLOGY="$OMARCHY_MOCK_GPU_TOPOLOGY"
-elif [[ $IS_VM == true && $HAS_NVIDIA == false && $HAS_INTEL == false && $HAS_AMD == false ]] || [[ $HAS_VM_GPU == true && $HAS_NVIDIA == false && $HAS_INTEL == false && $HAS_AMD == false ]]; then
-  GPU_TOPOLOGY="vm-software"
-elif [[ $HAS_INTEL == true && $HAS_NVIDIA == true ]]; then
-  GPU_TOPOLOGY="hybrid-intel-nvidia"
-elif [[ $HAS_AMD == true && $HAS_NVIDIA == true ]]; then
-  GPU_TOPOLOGY="hybrid-amd-nvidia"
-elif [[ $HAS_INTEL == true && $HAS_AMD == true ]]; then
-  GPU_TOPOLOGY="hybrid-intel-amd"
-elif [[ $HAS_NVIDIA == true ]]; then
-  GPU_TOPOLOGY="nvidia-only"
-elif [[ $HAS_AMD == true ]]; then
-  GPU_TOPOLOGY="amd-only"
-elif [[ $HAS_INTEL == true ]]; then
-  GPU_TOPOLOGY="intel-only"
-elif [[ $IS_VM == true ]]; then
-  GPU_TOPOLOGY="vm-software"
-else
-  GPU_TOPOLOGY="unknown"
-fi
-
-# Battery / Backlight / Lid / Form factor
-POWER_DIR="${OMARCHY_MOCK_SYS_POWER:-/sys/class/power_supply}"
-BACKLIGHT_DIR="${OMARCHY_MOCK_SYS_BACKLIGHT:-/sys/class/backlight}"
-
-HAS_BATTERY=false
-if [[ -n ${OMARCHY_MOCK_HAS_BATTERY:-} ]]; then
-  HAS_BATTERY="$OMARCHY_MOCK_HAS_BATTERY"
-else
-  bat_list=("$POWER_DIR"/BAT*)
-  (( ${#bat_list[@]} > 0 )) && HAS_BATTERY=true
-fi
-
-HAS_BACKLIGHT=false
-if [[ -n ${OMARCHY_MOCK_HAS_BACKLIGHT:-} ]]; then
-  HAS_BACKLIGHT="$OMARCHY_MOCK_HAS_BACKLIGHT"
-else
-  bl_list=("$BACKLIGHT_DIR"/*)
-  (( ${#bl_list[@]} > 0 )) && HAS_BACKLIGHT=true
-fi
-
-HAS_LID=false
-if [[ -d /proc/acpi/button/lid ]]; then
-  lid_list=(/proc/acpi/button/lid/*)
-  (( ${#lid_list[@]} > 0 )) && HAS_LID=true
-fi
-
-if [[ -n ${OMARCHY_MOCK_FORM_FACTOR:-} ]]; then
-  FORM_FACTOR="$OMARCHY_MOCK_FORM_FACTOR"
-elif [[ $IS_VM == true ]]; then
-  FORM_FACTOR="vm"
-elif [[ $HAS_BATTERY == true || $HAS_LID == true ]]; then
-  FORM_FACTOR="laptop"
-else
-  chassis=""
-  [[ -r /sys/class/dmi/id/chassis_type ]] && chassis="$(< /sys/class/dmi/id/chassis_type)"
-  case "$chassis" in
-    8|9|10|11|14|30|31|32) FORM_FACTOR="laptop" ;;
-    *) FORM_FACTOR="desktop" ;;
-  esac
-fi
-
-IS_LAPTOP=false
-[[ $FORM_FACTOR == "laptop" ]] && IS_LAPTOP=true
-
-# Wireless & Bluetooth
-HAS_WIFI=false
-if [[ -d /sys/class/net ]]; then
-  for iface in /sys/class/net/*; do
-    if [[ -d "$iface/wireless" || -d "$iface/phy80211" ]]; then
-      HAS_WIFI=true
-      break
-    fi
+classify_gpus() {
+  local i has_i=false has_a=false has_n=false has_v=false has_o=false
+  for i in "${!GPU_VENDOR[@]}"; do
+    case ${GPU_VENDOR[i]} in
+      intel) has_i=true ;; amd) has_a=true ;; nvidia) has_n=true ;;
+      virtual) has_v=true ;; *) has_o=true ;;
+    esac
   done
-fi
-
-HAS_BLUETOOTH=false
-if [[ -d /sys/class/bluetooth ]]; then
-  bt_list=(/sys/class/bluetooth/hci*)
-  (( ${#bt_list[@]} > 0 )) && HAS_BLUETOOTH=true
-fi
-
-# Audio stack
-AUDIO_STACK="none"
-if command -v wpctl >/dev/null 2>&1 || command -v pipewire >/dev/null 2>&1; then
-  AUDIO_STACK="pipewire"
-elif command -v pactl >/dev/null 2>&1; then
-  AUDIO_STACK="pulseaudio"
-fi
-
-# Display manager
-DISPLAY_MANAGER="none"
-if [[ -L /etc/systemd/system/display-manager.service ]]; then
-  DISPLAY_MANAGER="$(basename "$(readlink -f /etc/systemd/system/display-manager.service 2>/dev/null || true)" .service)"
-elif [[ -f /etc/X11/default-display-manager ]]; then
-  DISPLAY_MANAGER="$(basename "$(< /etc/X11/default-display-manager)")"
-fi
-
-# Connected displays
-CONNECTED_MONITORS=""
-if command -v hyprctl >/dev/null 2>&1 && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
-  CONNECTED_MONITORS="$(hyprctl monitors -j 2>/dev/null | jq -r '.[].name' 2>/dev/null | paste -sd, - || true)"
-fi
-if [[ -z $CONNECTED_MONITORS && -d /sys/class/drm ]]; then
-  for st in /sys/class/drm/card*-*/status; do
-    [[ -r $st && $(<"$st") == "connected" ]] || continue
-    out="$(basename "$(dirname "$st")")"
-    out="${out#card*-}"
-    CONNECTED_MONITORS+="${CONNECTED_MONITORS:+,}$out"
-  done
-fi
-[[ -n $CONNECTED_MONITORS ]] || CONNECTED_MONITORS="auto"
-
-# Primary iGPU/dGPU paths
-IGPU_CARD_PATH="${INTEL_CARD_PATH:-${AMD_CARD_PATH:-$VM_CARD_PATH}}"
-DGPU_CARD_PATH="${NVIDIA_CARD_PATH:-}"
-if [[ $GPU_TOPOLOGY == "hybrid-intel-amd" ]]; then
-  IGPU_CARD_PATH="$INTEL_CARD_PATH"
-  DGPU_CARD_PATH="$AMD_CARD_PATH"
-fi
-
-if [[ $MODE == "table" ]]; then
-  printf '%-20s %s\n' "OS"               "$OS_PRETTY_NAME ($OS_ID $OS_VERSION_ID / $OS_CODENAME)"
-  printf '%-20s %s\n' "Kernel / Arch"    "$KERNEL_VERSION / $ARCH"
-  printf '%-20s %s\n' "Hyprland"         "${HYPRLAND_VERSION:-not installed}"
-  printf '%-20s %s\n' "Form factor"      "$FORM_FACTOR (VM=$IS_VM:$VM_TYPE)"
-  printf '%-20s %s\n' "GPU topology"     "$GPU_TOPOLOGY"
-  printf '%-20s %s\n' "GPUs"             "Intel=$HAS_INTEL AMD=$HAS_AMD NVIDIA=$HAS_NVIDIA (GSP=$NVIDIA_GSP, modeset=$NVIDIA_MODESET)"
-  printf '%-20s %s\n' "Power / Display"  "Battery=$HAS_BATTERY Backlight=$HAS_BACKLIGHT Lid=$HAS_LID"
-  printf '%-20s %s\n' "Radios"           "WiFi=$HAS_WIFI Bluetooth=$HAS_BLUETOOTH"
-  printf '%-20s %s\n' "Audio stack"      "$AUDIO_STACK"
-  printf '%-20s %s\n' "Display manager"  "$DISPLAY_MANAGER"
-  printf '%-20s %s\n' "Monitors"         "$CONNECTED_MONITORS"
-  exit 0
-fi
-
-emit_kv() {
-  printf '%s=%q\n' "$1" "$2"
+  if $has_i && $has_n; then TOPOLOGY=hybrid-intel-nvidia
+  elif $has_a && $has_n; then TOPOLOGY=hybrid-amd-nvidia
+  elif $has_i && $has_a; then TOPOLOGY=hybrid-intel-amd
+  elif $has_n; then TOPOLOGY=nvidia
+  elif $has_a; then TOPOLOGY=amd
+  elif $has_i; then TOPOLOGY=intel
+  elif $has_v; then TOPOLOGY=vm
+  elif $has_o; then TOPOLOGY=generic
+  else TOPOLOGY=software
+  fi
+  NVIDIA_PROPRIETARY=false
+  if i=$(gpu_index nvidia) && [[ ${GPU_DRIVER[i]} == nvidia ]]; then NVIDIA_PROPRIETARY=true; fi
+  # Turing (0x1e00) and newer use GSP firmware. An unreadable ID counts as new.
+  NVIDIA_GSP=true
+  if i=$(gpu_index nvidia) && [[ ${GPU_DEVICE[i]} == 0x* ]] && ((GPU_DEVICE[i] < 0x1e00)); then
+    NVIDIA_GSP=false
+  fi
+  # Pre-Broadwell Intel needs the i965 VA-API driver.
+  INTEL_VAAPI_DRIVER=iHD
+  if i=$(gpu_index intel) && [[ ${GPU_DEVICE[i]} == 0x* ]] && ((GPU_DEVICE[i] > 0 && GPU_DEVICE[i] < 0x1600)); then
+    INTEL_VAAPI_DRIVER=i965
+  fi
+  # Y, N or unknown.
+  NVIDIA_MODESET=unknown
+  local m="${SYSFS_ROOT:-/sys}/module/nvidia_drm/parameters/modeset"
+  if [[ -r $m ]]; then
+    NVIDIA_MODESET=$(<"$m")
+    [[ $NVIDIA_MODESET == 1 ]] && NVIDIA_MODESET=Y
+  elif grep -qE '(^| )nvidia[-_]drm\.modeset=1( |$)' "${PROC_ROOT:-/proc}/cmdline" 2>/dev/null; then
+    NVIDIA_MODESET=Y
+  fi
+  return 0
 }
 
-emit_kv OS_ID "$OS_ID"
-emit_kv OS_VERSION_ID "$OS_VERSION_ID"
-emit_kv OS_CODENAME "$OS_CODENAME"
-emit_kv OS_PRETTY_NAME "$OS_PRETTY_NAME"
-emit_kv KERNEL_VERSION "$KERNEL_VERSION"
-emit_kv ARCH "$ARCH"
-emit_kv HYPRLAND_VERSION "$HYPRLAND_VERSION"
-emit_kv HYPRLAND_MAJOR "$HYPRLAND_MAJOR"
-emit_kv HYPRLAND_MINOR "$HYPRLAND_MINOR"
-emit_kv FORM_FACTOR "$FORM_FACTOR"
-emit_kv IS_LAPTOP "$IS_LAPTOP"
-emit_kv IS_VM "$IS_VM"
-emit_kv VM_TYPE "$VM_TYPE"
-emit_kv HAS_INTEL "$HAS_INTEL"
-emit_kv HAS_AMD "$HAS_AMD"
-emit_kv HAS_NVIDIA "$HAS_NVIDIA"
-emit_kv HAS_VM_GPU "$HAS_VM_GPU"
-emit_kv NVIDIA_GSP "$NVIDIA_GSP"
-emit_kv NVIDIA_IS_DISPLAY "$NVIDIA_IS_DISPLAY"
-emit_kv INTEL_IS_DISPLAY "$INTEL_IS_DISPLAY"
-emit_kv AMD_IS_DISPLAY "$AMD_IS_DISPLAY"
-emit_kv NVIDIA_MODESET "$NVIDIA_MODESET"
-emit_kv GPU_TOPOLOGY "$GPU_TOPOLOGY"
-emit_kv INTEL_CARD_PATH "$INTEL_CARD_PATH"
-emit_kv AMD_CARD_PATH "$AMD_CARD_PATH"
-emit_kv NVIDIA_CARD_PATH "$NVIDIA_CARD_PATH"
-emit_kv VM_CARD_PATH "$VM_CARD_PATH"
-emit_kv IGPU_CARD_PATH "$IGPU_CARD_PATH"
-emit_kv DGPU_CARD_PATH "$DGPU_CARD_PATH"
-emit_kv INTEL_VAAPI_DRIVER "$INTEL_VAAPI_DRIVER"
-emit_kv HAS_BATTERY "$HAS_BATTERY"
-emit_kv HAS_BACKLIGHT "$HAS_BACKLIGHT"
-emit_kv HAS_LID "$HAS_LID"
-emit_kv HAS_WIFI "$HAS_WIFI"
-emit_kv HAS_BLUETOOTH "$HAS_BLUETOOTH"
-emit_kv AUDIO_STACK "$AUDIO_STACK"
-emit_kv DISPLAY_MANAGER "$DISPLAY_MANAGER"
-emit_kv CONNECTED_MONITORS "$CONNECTED_MONITORS"
+detect_form_factor() {
+  local sys="${SYSFS_ROOT:-/sys}" input="${PROC_ROOT:-/proc}/bus/input/devices" p
+  HAS_BATTERY=false HAS_BACKLIGHT=false HAS_KBD_BACKLIGHT=false HAS_TOUCHPAD=false HAS_LID=false
+  for p in "$sys"/class/power_supply/*; do
+    # scope=Device is a mouse or headset battery, not the machine's.
+    [[ $(_first_line "$p/type") == Battery && $(_first_line "$p/scope") != Device ]] && HAS_BATTERY=true
+  done
+  compgen -G "$sys/class/backlight/*" >/dev/null && HAS_BACKLIGHT=true
+  compgen -G "$sys/class/leds/*kbd_backlight*" >/dev/null && HAS_KBD_BACKLIGHT=true
+  if [[ -r $input ]]; then
+    grep -qiE '^N: Name=.*(touchpad|trackpad|glidepoint)' "$input" && HAS_TOUCHPAD=true
+    grep -q '^N: Name="Lid Switch"' "$input" && HAS_LID=true
+  fi
+  if [[ $VIRT != none ]]; then FORM_FACTOR=vm
+  elif $HAS_BATTERY || $HAS_LID; then FORM_FACTOR=laptop
+  else
+    case $(_first_line "$sys/class/dmi/id/chassis_type") in
+      8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) FORM_FACTOR=laptop ;;
+      *) FORM_FACTOR=desktop ;;
+    esac
+  fi
+}
+
+detect_keyboard() {
+  local f="${ETC_ROOT:-/etc}/default/keyboard" key val
+  KB_LAYOUT=us KB_VARIANT="" KB_MODEL="" KB_OPTIONS=""
+  [[ -r $f ]] || return 0
+  while IFS='=' read -r key val; do
+    val=${val//[^A-Za-z0-9_,:+()-]/}
+    case $key in
+      XKBLAYOUT) KB_LAYOUT=${val:-us} ;; XKBVARIANT) KB_VARIANT=$val ;;
+      XKBMODEL) KB_MODEL=$val ;; XKBOPTIONS) KB_OPTIONS=$val ;;
+    esac
+  done <"$f"
+}
+
+detect_services() {
+  DISPLAY_MANAGER=none
+  local f="${ETC_ROOT:-/etc}/X11/default-display-manager"
+  local unit="${ETC_ROOT:-/etc}/systemd/system/display-manager.service"
+  if [[ -L $unit ]]; then
+    DISPLAY_MANAGER=$(basename "$(readlink -f "$unit")" .service)
+  elif [[ -r $f ]]; then
+    DISPLAY_MANAGER=$(basename "$(<"$f")")
+  fi
+  SESSION_TYPE=${XDG_SESSION_TYPE:-tty}
+  AUDIO=none
+  if pgrep -x pipewire >/dev/null 2>&1; then
+    AUDIO=pipewire
+    pgrep -x wireplumber >/dev/null 2>&1 && AUDIO="pipewire+wireplumber"
+  elif pgrep -x pulseaudio >/dev/null 2>&1; then AUDIO=pulseaudio
+  elif command -v wpctl >/dev/null 2>&1 || command -v pipewire >/dev/null 2>&1; then AUDIO="pipewire (not running)"
+  elif command -v pactl >/dev/null 2>&1; then AUDIO="pulseaudio (not running)"
+  fi
+  local sys="${SYSFS_ROOT:-/sys}"
+  BLUETOOTH=no WIFI=no
+  compgen -G "$sys/class/bluetooth/hci*" >/dev/null && BLUETOOTH=yes
+  compgen -G "$sys/class/net/*/wireless" >/dev/null && WIFI=yes
+  return 0
+}
+
+detect_all() {
+  detect_os
+  detect_hypr_version
+  detect_virt
+  detect_gpus
+  classify_gpus
+  detect_form_factor
+  detect_keyboard
+  detect_services
+}
+
+print_summary() {
+  local i row='  %-16s %s\n'
+  printf '\nPre-flight summary\n'
+  printf "$row" OS "$OS_PRETTY (id=$OS_ID, version=$OS_VERSION_ID, ubuntu base=$UBUNTU_BASE)"
+  printf "$row" Kernel/arch "$KERNEL / $ARCH"
+  printf "$row" Session "$SESSION_TYPE, display manager: $DISPLAY_MANAGER"
+  printf "$row" Audio "$AUDIO"
+  printf "$row" Bluetooth/Wi-Fi "$BLUETOOTH / $WIFI"
+  printf "$row" "GPU topology" "$TOPOLOGY"
+  for i in "${!GPU_CARD[@]}"; do
+    printf "$row" "  ${GPU_CARD[i]}" "${GPU_VENDOR[i]} driver=${GPU_DRIVER[i]} ${GPU_PATH[i]} outputs=[${GPU_OUTPUTS[i]}]"
+  done
+  [[ $NVIDIA_PROPRIETARY == true ]] && printf "$row" "nvidia modeset" "$NVIDIA_MODESET"
+  printf "$row" "Form factor" "$FORM_FACTOR (virt=$VIRT)"
+  printf "$row" Hardware "battery=$HAS_BATTERY backlight=$HAS_BACKLIGHT kbd-light=$HAS_KBD_BACKLIGHT touchpad=$HAS_TOUCHPAD lid=$HAS_LID"
+  printf "$row" Keyboard "$KB_LAYOUT ${KB_VARIANT}"
+  printf "$row" Hyprland "${HYPR_VERSION:-not installed}"
+  printf '\n'
+}
+
+print_env() {
+  local v
+  for v in OS_ID OS_VERSION_ID OS_CODENAME UBUNTU_BASE KERNEL ARCH HYPR_VERSION VIRT FORM_FACTOR \
+    TOPOLOGY NVIDIA_PROPRIETARY NVIDIA_GSP NVIDIA_MODESET INTEL_VAAPI_DRIVER HAS_BATTERY HAS_BACKLIGHT \
+    HAS_KBD_BACKLIGHT HAS_TOUCHPAD HAS_LID BLUETOOTH WIFI AUDIO DISPLAY_MANAGER KB_LAYOUT; do
+    printf '%s=%q\n' "$v" "${!v}"
+  done
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  set -uo pipefail
+  case ${1-} in
+    '' | --table) detect_all; print_summary ;;
+    --env) detect_all; print_env ;;
+    -h | --help) echo "Usage: detect-system.sh [--table | --env]" ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+fi

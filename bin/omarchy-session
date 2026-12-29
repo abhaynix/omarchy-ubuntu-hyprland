@@ -1,0 +1,8 @@
+#!/bin/sh
+# Session launcher used by the omarchy-hyprland.desktop login entry.
+PATH="$HOME/.local/bin:$PATH"
+export PATH
+if command -v start-hyprland >/dev/null 2>&1; then
+  exec start-hyprland "$@"
+fi
+exec Hyprland "$@"
