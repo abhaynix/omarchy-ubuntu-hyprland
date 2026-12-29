@@ -13,27 +13,27 @@ case "$action" in
     if [[ $has_swayosd == true ]]; then
       swayosd-client --brightness raise
     else
-      brightnessctl set 5%+
+      brightnessctl -c backlight set 5%+
     fi
     ;;
   lower)
     if [[ $has_swayosd == true ]]; then
       swayosd-client --brightness lower
     else
-      brightnessctl set 5%-
+      brightnessctl -c backlight set 5%-
     fi
     ;;
   +*)
-    brightnessctl set "${action#+}%"
+    brightnessctl -c backlight set "${action#+}%"
     if [[ $has_swayosd == true ]]; then
       swayosd-client --brightness +0 >/dev/null 2>&1 || true
     fi
     ;;
   *%)
     if [[ $action == *%- ]]; then
-      brightnessctl set "$action"
+      brightnessctl -c backlight set "$action"
     else
-      brightnessctl set "$action"
+      brightnessctl -c backlight set "$action"
     fi
     if [[ $has_swayosd == true ]]; then
       swayosd-client --brightness +0 >/dev/null 2>&1 || true

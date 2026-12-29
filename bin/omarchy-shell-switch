@@ -20,8 +20,7 @@ resolve_shell_dir() {
   local cand
   for cand in \
     "$OMARCHY_PATH/shell" \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell" \
-    "$HOME/Development/omarchy-ubuntu-hyprland/config/quickshell"; do
+    "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell"; do
     if [[ -f "$cand/shell.qml" ]]; then
       printf '%s\n' "$cand"
       return 0

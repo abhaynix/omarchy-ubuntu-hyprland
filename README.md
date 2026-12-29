@@ -1,6 +1,6 @@
-# Omarchy Hyprland Port for Ubuntu 26.04.1 LTS
+# Omarchy Hyprland Port for Ubuntu
 
-Port of **Omarchy (`omacom/omarchy` `quattro` / `v4.6.2`)** desktop aesthetics, geometry, typography, compositor animations, keybindings, Ghostty terminal, and 24 built-in color themes adapted for **Ubuntu 26.04.1 LTS (Resolute Raccoon)** and **Hyprland 0.53.3**.
+Port of **Omarchy (`omacom/omarchy` `quattro` / `v4.6.2`)** desktop aesthetics, geometry, typography, compositor animations, keybindings, Ghostty terminal, and 24 built-in color themes adapted for Ubuntu and Ubuntu-based distributions. It needs **Hyprland 0.53 or later**; see [Supported releases](#supported-releases).
 
 > **UI/UX Parity Note (`v4.6.2`):** This port matches upstream compositor animations, `26px` bar height, `12px` base typography (`13px` icon font), `0px` sharp default radii, `1px` borders, exact glass blur (`size=4, passes=2, brightness=0.75, noise=0.01, vibrancy=0.35`) and corner toggle (`rounding=6, rounding_power=3`) values. Four Quickshell-only features cannot run identically in Waybar/Mako/Rofi:
 > 1. Native Quickshell bottom dock
@@ -19,7 +19,7 @@ Omarchy `4.0.0.alpha` targets Arch Linux with a bleeding-edge Hyprland (`0.56.2`
    - Enabled official Ubuntu `hyprland-plugin-hyprbars` and `hyprland-plugin-hyprscrolling` plugins (`plugins.conf`), per-monitor 1–10 workspace blocks (`omarchy-hyprland-monitor-workspaces`), dynamic layout cycling (dwindle / floating / scrolling), window minimizing, saved window widths, and all 10 runtime toggles (`toggles/*.conf`, including `window-glassy`, `bar-glassy`, `dock-glassy`, `corners-*`, `single-window-aspect-ratio`).
    - Restored regional (`global` / `cn`) and Japanese (`jis`) keyboard & `fcitx5` input-method binding packs in `config/hypr/bindings/` with `switch-region.sh`.
    - Replaced deprecated/removed `windowrulev2` and legacy `layerrule` with Hyprland 0.53 block syntax (`windowrule { match:class = ... }` and `layerrule { match:namespace = ... }`).
-   - Tailored GPU environment for hybrid Intel + NVIDIA laptops (`GSK_RENDERER=gl`, `NVD_BACKEND=direct`, leaving Intel GLX/VA-API active when Intel drives `boot_vga`).
+   - GPU, monitor, input and plugin settings are generated for each machine at install time.
 2. **Waybar, GTK4 Popups, Notifications (OTP Redaction), Ghostty, Rofi, SwayOSD**
    - `config/waybar/`: 26px Omarchy top bar with interactive drag-reorder bar modules (`omarchy-bar-reorder`), GTK4 popups for Calendar, Weather (`wttr.in`), Elsewhen timezone converter, and AI Agents (`omarchy-popup-*`).
    - Stacked GTK4 toast notification daemon (`omarchy-notify-daemon`) with persistent `0600` history (`omarchy-notify-history`) and automatic SMS/OTP code redaction + `Copy Code` action (with `mako` as fallback).
@@ -32,22 +32,101 @@ Omarchy `4.0.0.alpha` targets Arch Linux with a bleeding-edge Hyprland (`0.56.2`
    - Dynamic SVG app-icon retinting (`icons/papercraft`, `arcade`, `original`) and Frosted Glass CSS (`window-glassy` + `omarchy-theme-set-glass` across Waybar, Rofi, Mako, SwayOSD, Ghostty, and GTK 4.0).
    - Excluded Arch-only scripts (`pacman`, `yay`, `snapper`, `limine`, `migrations`, `arch-chroot`).
 
+## Supported releases
+
+The config needs Hyprland 0.53 or later. What the Ubuntu archive ships decides how much work a release needs.
+
+| Ubuntu | Archive Hyprland | What to do | Tested |
+| --- | --- | --- | --- |
+| 24.04 LTS | none | `./install.sh --enable-ppa` | `--dry-run` only; the PPA is **not tested** |
+| 24.10, 25.04 | 0.41 or older | These releases are end of life. Upgrade | Not tested |
+| 25.10 | 0.41.2 | `./install.sh --enable-ppa` | Not tested |
+| 26.04 LTS | 0.53.3 | `./install.sh` | Full install in a container |
+| 26.10 | 0.56.2 | `./install.sh` | Config deploy and parse in a container |
+
+- `--enable-ppa` adds the third-party `ppa:cppiber/hyprland`. Read what it ships before you trust it.
+- Ubuntu-based distributions use the same logic through `UBUNTU_CODENAME`. None was tested.
+- Hyprland 0.55+ marks `.conf` syntax as deprecated. A Lua migration will be needed later.
+- `quickshell`, `ghostty` and `swayosd` are optional. A missing package is listed at the end, not fatal.
+- "Tested" means install and `Hyprland --verify-config`. No desktop session was started on real hardware.
+
+## Hardware matrix
+
+GPU handling is checked with mocked `/sys` trees, not on physical GPUs.
+
+| Hardware | Generated settings |
+| --- | --- |
+| Intel only | Driver defaults; `iHD` and `i965` VA-API packages on x86_64 |
+| AMD only | Mesa defaults, no NVIDIA variables |
+| NVIDIA only (`nvidia` driver) | VA-API, GLX, GBM and NVDEC variables, software cursor |
+| NVIDIA with `nouveau` | No proprietary variables |
+| Intel or AMD + NVIDIA | iGPU first in `AQ_DRM_DEVICES`, no explicit sync or modifiers, CPU cursor buffer, DPMS bounce |
+| Intel + AMD | iGPU first |
+| VM or software rendering | Software GL allowed, no blur, shadows or animations, software cursor |
+| Laptop parts | Battery, lid, backlight and touchpad settings only if the part exists |
+| arm64 | Same logic. Not tested; Intel VA-API packages are skipped |
+
+On a hybrid machine, if **all** connected displays are wired to the NVIDIA GPU, NVIDIA goes first. Force a choice with `--gpu hybrid` or `--gpu nvidia`.
+
 ## Installation
 
 ```bash
-cd ubuntu-hyprland-port
+git clone https://github.com/abhaynix/omarchy-ubuntu-hyprland.git
+cd omarchy-ubuntu-hyprland
+./install.sh --dry-run   # detect and preview
 ./install.sh
 ```
 
-Useful flags:
-- `./install.sh --dry-run` — Preview actions without making changes
-- `./install.sh --skip-packages` — Deploy configs/scripts/themes without calling `sudo apt-get` or building `mpvpaper`
-- `./install.sh --theme catppuccin` — Start with a specific theme
-- `./install.sh --region <global|cn>` — Select regional web-app binding pack (`global` or `cn`)
-- `./install.sh --jis` / `--no-jis` — Enable or disable Japanese (JIS) keyboard binding overrides (auto-detected from `/etc/default/keyboard` if omitted)
-- `./install.sh --verify-only` — Run post-install checks only
+| Flag | Effect |
+| --- | --- |
+| `--dry-run` | Print detection, packages, copies, backup path and generated config. Change nothing |
+| `--skip-packages` | Deploy and regenerate configs only |
+| `-y`, `--yes` | No prompts |
+| `--uninstall` | Restore the latest backup |
+| `--enable-ppa` | Ubuntu 24.04 and 25.10 only |
+| `--gpu <auto\|hybrid\|nvidia>` | GPU order on hybrid machines (default `auto`) |
+| `--theme <name>` | Initial theme |
+| `--region <global\|cn>` | Web-app binding pack |
+| `--jis`, `--no-jis` | Japanese keyboard overrides |
+| `--verify-only` | Run the post-install checks |
 
-Existing `~/.config/{hypr,waybar,mako,ghostty,rofi,swayosd,btop}` targets that differ are backed up automatically under `~/.local/state/omarchy/backups/<timestamp>/`.
+## Your overrides
+
+- Put personal settings in `~/.config/hypr/local.conf`. It loads last and the installer never overwrites it.
+- Do not edit `gpu-env.conf` or `generated/`. Each install writes them again.
+- Other edited config files are replaced on re-run, after a backup.
+- GTK cursor and GNOME cursor and scroll keys are set on the first install only.
+- A symlinked config (stow, dotfiles repo) is replaced by a copy. The link target is not changed.
+- Run `./install.sh` again after a GPU, driver or Hyprland change.
+
+## Troubleshooting
+
+**NVIDIA: black screen or no session.** Check `cat /sys/module/nvidia_drm/parameters/modeset`. It must print `Y`.
+
+```bash
+echo 'options nvidia-drm modeset=1' | sudo tee /etc/modprobe.d/nvidia-drm.conf
+sudo update-initramfs -u && sudo reboot
+```
+
+**Hybrid GPU: invisible or ghost cursor, black panel.** Confirm that `~/.config/hypr/generated/hardware.conf` has the `cursor` block. If an external display stays black, try `./install.sh --gpu nvidia`.
+
+**Wrong scale.** Add a line to `local.conf`, for example `monitor = eDP-1, preferred, auto, 1.25`.
+
+**Config error at login.** Run `./install.sh --verify-only` and check `hyprctl version`.
+
+**Rollback.** Backups are in `~/.local/state/omarchy-ubuntu/backups/<timestamp>/`.
+
+```bash
+./install.sh --uninstall   # restore the latest backup; run again to step further back
+```
+
+Uninstall keeps installed packages. It removes the installed data only when it restores the first (pre-install) backup.
+
+## Tests
+
+```bash
+scripts/test-hw-config.sh   # mocked GPU and form-factor cases
+```
 
 ## Key Highlights
 
