@@ -210,7 +210,7 @@ add_function_values() {
   local token
   local -A seen=()
 
-  (( ${#template_files[@]} > 0 )) || return
+  (( ${#template_files[@]} > 0 )) || return 0
 
   while IFS= read -r token; do
     [[ -n ${seen[$token]:-} ]] && continue
@@ -237,7 +237,7 @@ render_templates() {
     fi
   done
 
-  (( ${#pairs[@]} > 0 )) || return
+  (( ${#pairs[@]} > 0 )) || return 0
 
   awk -v value_table="$value_table" -v mix_table="$mix_table" '
     function hex_value(char) {

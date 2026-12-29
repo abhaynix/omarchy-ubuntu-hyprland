@@ -111,15 +111,12 @@ QtObject {
     Quickshell.execDetached(childEnvPrefix().concat(["bash", "-lc", command]))
   }
 
-  // Run an argv vector without a shell interpreting it: the constant `exec "$@"`
-  // means the args only ever land in positional parameters, which bash expands
-  // without re-tokenizing — so untrusted data ($(id), a filename) stays literal.
-  // The login shell (-l) keeps the PATH/session env GUI targets (omasnap, omaview,
-  // xdg-open) need. Scrub MALLOC_CONF and restore QT_QPA_PLATFORMTHEME / portal
-  // settings so shell-only overrides never leak into launched apps. Prefer this
-  // over execDetached for anything built from input.
+  // Run an argv vector directly with no login shell overhead (`bash -lc`
+  // sources user profiles / version managers and adds noticeable lag on every
+  // dock click). Scrub MALLOC_CONF and restore QT_QPA_PLATFORMTHEME / portal
+  // settings so shell-only overrides never leak into launched apps.
   function execArgv(argv) {
-    Quickshell.execDetached(childEnvPrefix().concat(["bash", "-lc", 'exec "$@"', "bash"]).concat(argv))
+    Quickshell.execDetached(childEnvPrefix().concat(argv))
   }
 
   // A notification from the shell's own code, handed to the notification

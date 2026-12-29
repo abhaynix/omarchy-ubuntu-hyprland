@@ -57,6 +57,8 @@ install_packages() {
     run_as_root apt-get update || warn "apt-get update reported errors; using the existing index"
   fi
   for pkg in "${wanted[@]}"; do
+    # Some derivatives only ship the Wayland build under its old name.
+    [[ $pkg == rofi && -z $(pkg_candidate rofi) && -n $(pkg_candidate rofi-wayland) ]] && pkg=rofi-wayland
     pkg_installed "$pkg" && continue
     if [[ -n $(pkg_candidate "$pkg") ]]; then missing+=("$pkg"); else PKG_UNAVAILABLE+=("$pkg"); fi
   done

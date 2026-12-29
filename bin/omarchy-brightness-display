@@ -1,8 +1,20 @@
 #!/bin/bash
 
-# Adjust display brightness with SwayOSD (falling back to brightnessctl)
+# Adjust display brightness with SwayOSD (falling back to brightnessctl).
+# Exits cleanly on desktops/VMs without a backlight device.
 
 set -euo pipefail
+
+shopt -s nullglob
+backlights=(/sys/class/backlight/*)
+if (( ${#backlights[@]} == 0 )); then
+  exit 0
+fi
+
+if ! command -v brightnessctl >/dev/null 2>&1; then
+  echo "Warning: brightnessctl not installed; cannot adjust backlight." >&2
+  exit 0
+fi
 
 action="${1:-raise}"
 has_swayosd=false
@@ -30,11 +42,7 @@ case "$action" in
     fi
     ;;
   *%)
-    if [[ $action == *%- ]]; then
-      brightnessctl -c backlight set "$action"
-    else
-      brightnessctl -c backlight set "$action"
-    fi
+    brightnessctl -c backlight set "$action"
     if [[ $has_swayosd == true ]]; then
       swayosd-client --brightness +0 >/dev/null 2>&1 || true
     fi

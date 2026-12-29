@@ -196,16 +196,20 @@ deploy_configs() {
       [[ -n $rel ]] && log "[dry-run] Would write $CONFIG_DIR/$rel"
     done <<<"$changes"
     local f
-    for f in gpu-env.conf generated/{plugins,monitors,input,hardware,performance}.conf; do
+    for f in gpu-env.conf generated/{plugins,monitors,input,hardware,autostart-hw,performance}.conf; do
       printf '\n----- %s -----\n' "$f"
       cat "$STAGE/config/hypr/$f"
     done
     echo
+    [[ -f $CONFIG_DIR/hypr/monitors.local.conf ]] ||
+      log "[dry-run] Would create $CONFIG_DIR/hypr/monitors.local.conf"
     [[ -f $CONFIG_DIR/hypr/local.conf ]] || log "[dry-run] Would create $CONFIG_DIR/hypr/local.conf"
     return 0
   fi
 
-  rm -f "$CONFIG_DIR"/hypr/dri-{intel,amd,nvidia}
+  rm -f "$CONFIG_DIR"/hypr/dri-{intel,amd,nvidia,igpu,dgpu}
+  # Wholly generated: drop files an earlier install wrote and this one does not.
+  rm -rf "$CONFIG_DIR/hypr/generated"
   find "$CONFIG_DIR/waybar" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
   while IFS= read -r -d '' rel; do
     rel=${rel#"$STAGE/config/"}
@@ -215,6 +219,9 @@ deploy_configs() {
   done < <(find "$STAGE/config" \( -type f -o -type l \) -print0)
   for app in "${APPS[@]}"; do : >"$CONFIG_DIR/$app/.omarchy-ubuntu-managed"; done
 
+  [[ -f $CONFIG_DIR/hypr/monitors.local.conf ]] ||
+    printf '# Personal monitor overrides. install.sh never overwrites this file.\n# monitor = eDP-1, 1920x1080@60, 0x0, 1\n' \
+      >"$CONFIG_DIR/hypr/monitors.local.conf"
   [[ -f $CONFIG_DIR/hypr/local.conf ]] ||
     printf '# Personal overrides. install.sh never overwrites this file.\n# monitor = DP-1, 2560x1440@144, auto, 1\n' \
       >"$CONFIG_DIR/hypr/local.conf"
@@ -240,6 +247,11 @@ deploy_data() {
     rm -rf "${DATA_DIR:?}/$d"
     cp -a "$REPO_DIR/$d" "$DATA_DIR/$d"
   done
+  # The session launcher regenerates hardware configs from this copy.
+  rm -rf "${DATA_DIR:?}/scripts" "${DATA_DIR:?}/config"
+  cp -a "$REPO_DIR/scripts" "$DATA_DIR/scripts"
+  mkdir -p "$DATA_DIR/config/hypr"
+  cp -a "$REPO_DIR/config/hypr/hypridle.conf" "$DATA_DIR/config/hypr/"
   rm -rf "${DATA_DIR:?}/shell"
   cp -a "$REPO_DIR/config/quickshell" "$DATA_DIR/shell"
   # Newer Hyprland moved this option from dwindle {} to layout {}. Ask the binary.
@@ -267,7 +279,14 @@ RC
 
   if ! cmp -s "$REPO_DIR/assets/fonts/omarchy.ttf" "$FONTS_DIR/omarchy.ttf"; then
     cp -a "$REPO_DIR/assets/fonts/omarchy.ttf" "$FONTS_DIR/omarchy.ttf"
+  fi
+  # Refresh font and icon caches for app launchers.
+  if command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f "$FONTS_DIR" >/dev/null 2>&1 || true
+  fi
+  local icon_dir="$DATA_HOME/icons/hicolor"
+  if [[ -d $icon_dir ]] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$icon_dir" >/dev/null 2>&1 || true
   fi
 }
 
@@ -312,10 +331,11 @@ configure_desktop_defaults() {
 
   # Set file defaults only where the user has none; never replace a choice.
   if command -v xdg-mime >/dev/null 2>&1; then
-    local pair app mime
-    for pair in org.gnome.Nautilus:inode/directory org.gnome.Loupe:image/png org.gnome.Loupe:image/jpeg \
-      org.gnome.Loupe:image/gif org.gnome.Loupe:image/webp org.gnome.Loupe:image/svg+xml; do
-      app="${pair%%:*}.desktop" mime=${pair#*:}
+    local app mime
+    for mime in inode/directory image/{apng,bmp,gif,jp2,jpeg,png,qoi,tiff,vnd.microsoft.icon,webp} \
+      image/{x-dds,x-exr,x-portable-anymap,x-portable-bitmap,x-portable-graymap,x-portable-pixmap} \
+      image/{x-tga,x-win-bitmap,x-xbitmap,x-xpixmap,svg+xml,svg+xml-compressed,avif,heic,jxl}; do
+      [[ $mime == inode/* ]] && app=org.gnome.Nautilus.desktop || app=org.gnome.Loupe.desktop
       [[ -f /usr/share/applications/$app ]] || continue
       [[ -n $(xdg-mime query default "$mime" 2>/dev/null) ]] ||
         xdg-mime default "$app" "$mime" 2>/dev/null || true
@@ -334,14 +354,14 @@ install_session_entry() {
     return 0
   fi
   if [[ $DRY_RUN == true ]]; then
-    log "[dry-run] Would install /usr/local/bin/omarchy-session and /usr/share/wayland-sessions/omarchy-hyprland.desktop"
+    log "[dry-run] Would install /usr/local/bin/omarchy-session, /usr/local/bin/omarchy-hyprland-session and /usr/share/wayland-sessions/omarchy-hyprland.desktop"
     return 0
   fi
   command -v Hyprland >/dev/null 2>&1 || return 0
-  local tmp="$STAGE/omarchy-hyprland.desktop"
-  printf '[Desktop Entry]\nName=Omarchy (Hyprland)\nComment=Hyprland with the Omarchy look\nExec=/usr/local/bin/omarchy-session\nType=Application\nDesktopNames=Hyprland\n' >"$tmp"
   if run_as_root install -Dm755 "$REPO_DIR/bin/omarchy-session" /usr/local/bin/omarchy-session &&
-    run_as_root install -Dm644 "$tmp" /usr/share/wayland-sessions/omarchy-hyprland.desktop; then
+    run_as_root install -Dm755 "$REPO_DIR/scripts/omarchy-hyprland-session" /usr/local/bin/omarchy-hyprland-session &&
+    run_as_root install -Dm644 "$REPO_DIR/applications/wayland-sessions/omarchy-hyprland.desktop" \
+      /usr/share/wayland-sessions/omarchy-hyprland.desktop; then
     NOTES_DONE+=("login session 'Omarchy (Hyprland)' installed")
   else
     NOTES_SKIPPED+=("login session entry (no root)")

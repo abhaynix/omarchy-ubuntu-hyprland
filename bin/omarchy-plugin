@@ -43,8 +43,20 @@ def omarchy_shell_running() -> bool:
         return False
 
 
+DEFAULT_SHELL_JSON = OMARCHY_PATH / "config" / "omarchy" / "shell.json"
+
+
 def load_shell_json() -> dict[str, Any]:
     if not SHELL_JSON.is_file():
+        if DEFAULT_SHELL_JSON.is_file():
+            try:
+                base = json.loads(DEFAULT_SHELL_JSON.read_text(encoding="utf-8"))
+                if isinstance(base, dict):
+                    base.setdefault("version", 1)
+                    base.setdefault("plugins", [])
+                    return base
+            except (OSError, json.JSONDecodeError):
+                pass
         return {"version": 1, "plugins": []}
     try:
         data = json.loads(SHELL_JSON.read_text(encoding="utf-8"))

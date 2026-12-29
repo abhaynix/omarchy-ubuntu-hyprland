@@ -1,12 +1,12 @@
 /* Frosted Glass Rofi overrides (applied when window-glassy toggle is active) */
 window {
-    background-color: rgba({{ background_rgb }}, 0.78);
+    background-color: rgba({{ background_rgb }}, 0.75);
     border: 1px;
     border-radius: 0px;
 }
 
 inputbar {
-    background-color: rgba({{ dark_background_rgb }}, 0.72);
+    background-color: rgba({{ dark_background_rgb }}, 0.75);
     border-radius: 0px;
 }
 

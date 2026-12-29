@@ -10,8 +10,8 @@ font-size = 18
 
 # Window
 window-theme = ghostty
-window-padding-x = 14
-window-padding-y = 14
+window-padding-x = 12
+window-padding-y = 12
 confirm-close-surface = false
 resize-overlay = never
 gtk-toolbar-style = flat

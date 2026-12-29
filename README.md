@@ -92,7 +92,7 @@ cd omarchy-ubuntu-hyprland
 
 ## Your overrides
 
-- Put personal settings in `~/.config/hypr/local.conf`. It loads last and the installer never overwrites it.
+- Put personal settings in `~/.config/hypr/local.conf` (monitor rules can go in `monitors.local.conf`). Both load last and the installer never overwrites them.
 - Do not edit `gpu-env.conf` or `generated/`. Each install writes them again.
 - Other edited config files are replaced on re-run, after a backup.
 - GTK cursor and GNOME cursor and scroll keys are set on the first install only.
@@ -112,6 +112,8 @@ sudo update-initramfs -u && sudo reboot
 
 **Wrong scale.** Add a line to `local.conf`, for example `monitor = eDP-1, preferred, auto, 1.25`.
 
+**Which session?** Choose **Omarchy (Hyprland)** or **Hyprland** in your display manager.
+
 **Config error at login.** Run `./install.sh --verify-only` and check `hyprctl version`.
 
 **Rollback.** Backups are in `~/.local/state/omarchy-ubuntu/backups/<timestamp>/`.
@@ -127,6 +129,8 @@ Uninstall keeps installed packages. It removes the installed data only when it r
 ```bash
 scripts/test-hw-config.sh   # mocked GPU and form-factor cases
 ```
+
+See [docs/compatibility-audit.md](docs/compatibility-audit.md) for the component-by-component scan.
 
 ## Key Highlights
 

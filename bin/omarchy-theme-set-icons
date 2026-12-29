@@ -88,6 +88,55 @@ for icon in "${rendered_svgs[@]}"; do
   fi
 done
 
+# Keep any installed omarchy-* icon themes synced with the active theme's
+# Yaru accent fallback and dark/light mode, and refresh rendered SVGs.
+DATA_ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+yaru_theme=""
+if [[ -f $THEME/colors.toml ]]; then
+  accent_mapper="$OMARCHY_PATH/bin/omarchy-theme-accent-map"
+  [[ -x $accent_mapper ]] || accent_mapper="$(command -v omarchy-theme-accent-map || true)"
+  if [[ -n $accent_mapper ]]; then
+    yaru_theme=$("$accent_mapper" --file "$THEME/colors.toml" --key yaru 2>/dev/null || true)
+  fi
+fi
+
+# Refresh rendered SVGs inside any omarchy-<set> icon theme that points at a
+# user icon directory containing stale/pre-rendered copies.
+for set_name in papercraft arcade; do
+  theme_dir="$DATA_ICONS/omarchy-$set_name"
+  [[ -d $theme_dir ]] || continue
+  target_apps="$theme_dir/scalable/apps"
+  if [[ $SET == "$set_name" && ( -d $target_apps || -L $target_apps ) && ${#rendered_svgs[@]} -gt 0 ]]; then
+    real_target=$(readlink -f "$target_apps" 2>/dev/null || true)
+    if [[ -n $real_target && -d $real_target ]]; then
+      for icon in "$ICONS"/*.svg; do
+        [[ -f $icon ]] || continue
+        name="${icon##*/}"
+        [[ -L "$real_target/$name" ]] && continue
+        cp -f "$icon" "$real_target/$name"
+      done
+    fi
+  fi
+done
+
+if [[ -n $yaru_theme ]]; then
+  for theme_dir in "$DATA_ICONS"/omarchy-*; do
+    idx="$theme_dir/index.theme"
+    [[ -f $idx ]] || continue
+    new_inherits="Inherits=${yaru_theme},Yaru,hicolor"
+    if ! grep -qxF "$new_inherits" "$idx"; then
+      if grep -q '^Inherits=' "$idx"; then
+        sed -i "s|^Inherits=.*|${new_inherits}|" "$idx"
+      else
+        printf '%s\n' "$new_inherits" >>"$idx"
+      fi
+      if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$theme_dir" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+fi
+
 links_changed=0
 if (( ${#missing_links[@]} > 0 )); then
   run_batched ln -sfn -t "$LINKS" -- "${missing_links[@]}"

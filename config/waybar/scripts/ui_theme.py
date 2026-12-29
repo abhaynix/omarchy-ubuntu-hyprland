@@ -10,20 +10,24 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+# Used only before any theme has been rendered.
 DEFAULT_COLORS: Dict[str, str] = {
-    "background": "#1a1b26",
-    "foreground": "#c0caf5",
+    "bg_base": "#1a1b26",
+    "bg_surface": "#13141c",
+    "bg_elevated": "#24283b",
+    "border_subtle": "#414868",
+    "border_active": "#7aa2f7",
+    "fg_primary": "#c0caf5",
+    "fg_muted": "#8089b3",
     "accent": "#7aa2f7",
-    "cursor": "#c0caf5",
-    "color0": "#15161e",
-    "color1": "#f7768e",
-    "color2": "#9ece6a",
-    "color3": "#e0af68",
-    "color4": "#7aa2f7",
-    "color5": "#bb9af7",
-    "color6": "#7dcfff",
-    "color7": "#a9b1d6",
-    "color8": "#414868",
+    "accent_alt": "#ad8ee6",
+    "success": "#9ece6a",
+    "warning": "#e0af68",
+    "error": "#f7768e",
+    "accent_text": "#7aa2f7",
+    "success_text": "#9ece6a",
+    "warning_text": "#e0af68",
+    "error_text": "#f7768e",
 }
 
 
@@ -45,9 +49,9 @@ def config_dir() -> Path:
 
 
 def load_theme_colors() -> Dict[str, str]:
-    """Read active theme colors from ~/.local/state/omarchy/current/theme/colors.toml."""
+    """Read the active theme's design tokens (current/theme/tokens.toml)."""
     colors = dict(DEFAULT_COLORS)
-    toml_path = state_dir() / "current" / "theme" / "colors.toml"
+    toml_path = state_dir() / "current" / "theme" / "tokens.toml"
     if not toml_path.is_file():
         return colors
     try:
@@ -67,26 +71,32 @@ def load_theme_colors() -> Dict[str, str]:
 def apply_omarchy_css(extra_css: str = "") -> Dict[str, str]:
     """Apply Omarchy theme CSS to the default Gdk.Display and return loaded colors."""
     c = load_theme_colors()
-    bg = c["background"]
-    fg = c["foreground"]
-    accent = c["accent"]
-    muted = c["color8"]
-    urgent = c["color1"]
-    green = c["color2"]
-    yellow = c["color3"]
-    surface = c["color0"]
+    # Short names kept for popup scripts that read the returned dict.
+    c.update(background=c["bg_base"], foreground=c["fg_primary"],
+             color0=c["bg_surface"], color1=c["error_text"], color2=c["success_text"],
+             color3=c["warning_text"], color8=c["fg_muted"])
+    bg = c["bg_base"]
+    fg = c["fg_primary"]
+    accent = c["accent_text"]
+    border = c["border_active"]
+    subtle = c["border_subtle"]
+    muted = c["fg_muted"]
+    urgent = c["error_text"]
+    green = c["success_text"]
+    yellow = c["warning_text"]
+    surface = c["bg_surface"]
 
     css = f"""
     window.omarchy-popup {{
         background-color: {bg};
         color: {fg};
-        border: 2px solid {accent};
+        border: 1px solid {border};
         font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
     }}
     .omarchy-header {{
         background-color: {surface};
         padding: 8px 12px;
-        border-bottom: 1px solid {muted};
+        border-bottom: 1px solid {subtle};
     }}
     .omarchy-title {{
         font-weight: bold;
@@ -99,33 +109,61 @@ def apply_omarchy_css(extra_css: str = "") -> Dict[str, str]:
     }}
     .omarchy-card {{
         background-color: {surface};
-        border: 1px solid {muted};
-        padding: 8px 10px;
+        border: 1px solid {subtle};
+        padding: 8px 12px;
         margin: 4px 0;
+    }}
+    window.omarchy-popup button {{
+        background-image: none;
+        background-color: {surface};
+        color: {fg};
+        border: 1px solid {subtle};
+        border-radius: 0px;
+        box-shadow: none;
+    }}
+    window.omarchy-popup button:hover {{
+        border-color: {accent};
+        color: {accent};
+    }}
+    window.omarchy-popup calendar {{
+        background-color: {surface};
+        color: {fg};
+        border: 1px solid {subtle};
+        border-radius: 0px;
+    }}
+    window.omarchy-popup calendar > grid > label.day-number:selected {{
+        background-color: {border};
+        color: {bg};
+        border-radius: 0px;
+    }}
+    window.omarchy-popup calendar > grid > label.other-month {{
+        color: {muted};
     }}
     .omarchy-btn {{
         background-color: {surface};
         color: {fg};
-        border: 1px solid {muted};
-        padding: 4px 10px;
+        border: 1px solid {subtle};
+        padding: 4px 12px;
         border-radius: 0px;
     }}
     .omarchy-btn:hover {{
         border-color: {accent};
         color: {accent};
     }}
+    window.omarchy-popup button.omarchy-btn-accent,
     .omarchy-btn-accent {{
         background-color: {accent};
         color: {bg};
         font-weight: bold;
-        padding: 4px 10px;
+        padding: 4px 12px;
         border-radius: 0px;
     }}
+    window.omarchy-popup button.omarchy-btn-danger,
     .omarchy-btn-danger {{
         background-color: {surface};
         color: {urgent};
         border: 1px solid {urgent};
-        padding: 4px 10px;
+        padding: 4px 12px;
         border-radius: 0px;
     }}
     .omarchy-badge-otp {{
@@ -147,7 +185,7 @@ def apply_omarchy_css(extra_css: str = "") -> Dict[str, str]:
     progressbar trough {{
         min-height: 8px;
         background-color: {surface};
-        border: 1px solid {muted};
+        border: 1px solid {subtle};
     }}
     progressbar progress {{
         min-height: 8px;

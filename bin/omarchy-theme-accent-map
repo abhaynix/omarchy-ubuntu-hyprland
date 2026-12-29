@@ -1,0 +1,148 @@
+#!/bin/bash
+
+# Map an Omarchy theme's accent color to GNOME accent-color, Yaru theme variant,
+# and readable foreground contrast color.
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+COLORS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
+QUERY_KEY=""
+
+while (( $# > 0 )); do
+  case "$1" in
+    --file)
+      [[ $# -ge 2 ]] || { echo "Usage: omarchy-theme-accent-map [--file <colors.toml>] [--key gnome|yaru|hex|contrast|mode]" >&2; exit 1; }
+      COLORS_FILE="$2"
+      shift 2
+      ;;
+    --key)
+      [[ $# -ge 2 ]] || { echo "Usage: omarchy-theme-accent-map [--file <colors.toml>] [--key gnome|yaru|hex|contrast|mode]" >&2; exit 1; }
+      QUERY_KEY="$2"
+      shift 2
+      ;;
+    -h | --help)
+      echo "Usage: omarchy-theme-accent-map [--file <colors.toml>] [--key gnome|yaru|hex|contrast|mode]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+[[ -f $COLORS_FILE ]] || exit 0
+
+color_resolver="$OMARCHY_PATH/bin/omarchy-theme-color"
+if [[ ! -x $color_resolver ]]; then
+  color_resolver="$(command -v omarchy-theme-color || true)"
+fi
+[[ -n $color_resolver ]] || exit 1
+
+accent=$("$color_resolver" --file "$COLORS_FILE" accent "#7aa2f7")
+mode=$("$color_resolver" --file "$COLORS_FILE" mode "dark")
+
+mapped=$(awk -v hex="$accent" -v mode="$mode" '
+  function h2d(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+  function ch(s, i) { return (h2d(substr(s, i, 1)) * 16 + h2d(substr(s, i + 1, 1))) / 255 }
+  BEGIN {
+    sub(/^#/, "", hex)
+    if (length(hex) >= 6) hex = substr(hex, 1, 6)
+    if (hex !~ /^[0-9A-Fa-f]{6}$/) hex = "7aa2f7"
+    hex = tolower(hex)
+
+    r = ch(hex, 1)
+    g = ch(hex, 3)
+    b = ch(hex, 5)
+
+    max = r > g ? (r > b ? r : b) : (g > b ? g : b)
+    min = r < g ? (r < b ? r : b) : (g < b ? g : b)
+    l = (max + min) / 2
+    if (max == min) {
+      h = 0; s = 0
+    } else {
+      d = max - min
+      s = (l <= 0.5) ? d / (max + min) : d / (2 - max - min)
+      if (max == r) h = (g - b) / d
+      else if (max == g) h = 2 + (b - r) / d
+      else h = 4 + (r - g) / d
+      h = (h / 6) * 360
+      if (h < 0) h += 360
+    }
+
+    yiq = 0.299 * r + 0.587 * g + 0.114 * b
+    contrast = (yiq > 0.55) ? "#111111" : "#ffffff"
+
+    if (s < 0.12) {
+      gnome = "slate"
+      yaru = "Yaru-sage"
+    } else if (h < 42 && s < 0.28) {
+      gnome = "brown"
+      yaru = "Yaru-wartybrown"
+    } else if (h < 15 || h >= 345) {
+      gnome = "red"
+      yaru = "Yaru-red"
+    } else if (h < 42) {
+      gnome = "orange"
+      yaru = "Yaru"
+    } else if (h < 68) {
+      if (s < 0.30 && l > 0.60) {
+        gnome = "brown"
+        yaru = "Yaru-wartybrown"
+      } else {
+        gnome = "yellow"
+        yaru = "Yaru-yellow"
+      }
+    } else if (h < 155) {
+      if (h < 95 && s < 0.45) {
+        gnome = "green"
+        yaru = "Yaru-olive"
+      } else {
+        gnome = "green"
+        yaru = "Yaru-sage"
+      }
+    } else if (h < 200) {
+      gnome = "teal"
+      yaru = "Yaru-prussiangreen"
+    } else if (h < 252) {
+      gnome = "blue"
+      yaru = "Yaru-blue"
+    } else if (h < 292) {
+      gnome = "purple"
+      yaru = "Yaru-purple"
+    } else {
+      gnome = "pink"
+      yaru = "Yaru-magenta"
+    }
+
+    printf "%s\t%s\t#%s\t%s\t%s\n", gnome, yaru, hex, contrast, mode
+  }
+')
+
+IFS=$'\t' read -r gnome_accent yaru_base accent_hex contrast_hex theme_mode <<<"$mapped"
+
+yaru_theme="$yaru_base"
+if [[ $theme_mode == "dark" && ( -d /usr/share/icons/${yaru_base}-dark || -d /usr/share/themes/${yaru_base}-dark ) ]]; then
+  yaru_theme="${yaru_base}-dark"
+fi
+if [[ ! -d /usr/share/icons/$yaru_theme && ! -d /usr/share/themes/$yaru_theme ]]; then
+  if [[ $theme_mode == "dark" && -d /usr/share/themes/Adwaita-dark ]]; then
+    yaru_theme="Adwaita-dark"
+  else
+    yaru_theme="Adwaita"
+  fi
+fi
+
+case "$QUERY_KEY" in
+  gnome)    printf '%s\n' "$gnome_accent" ;;
+  yaru)     printf '%s\n' "$yaru_theme" ;;
+  hex)      printf '%s\n' "$accent_hex" ;;
+  contrast) printf '%s\n' "$contrast_hex" ;;
+  mode)     printf '%s\n' "$theme_mode" ;;
+  "")       printf '%s\t%s\t%s\t%s\t%s\n' "$gnome_accent" "$yaru_theme" "$accent_hex" "$contrast_hex" "$theme_mode" ;;
+  *)
+    echo "Unknown key: $QUERY_KEY" >&2
+    exit 1
+    ;;
+esac

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Read-only hardware/OS detection. Source it and call detect_all, or run it to
-# print the summary. SYSFS_ROOT, DEV_ROOT, PROC_ROOT, ETC_ROOT, VIRT_OVERRIDE
+# print the summary (--table) or KEY=value facts (--env). SYSFS_ROOT, DEV_ROOT, PROC_ROOT, ETC_ROOT, VIRT_OVERRIDE
 # and HYPR_VERSION_OVERRIDE allow mocked inputs.
 # shellcheck disable=SC2034  # variables are read by the scripts that source this file
 
@@ -54,7 +54,7 @@ detect_virt() {
 # Parallel arrays, one entry per usable DRM card.
 detect_gpus() {
   local sys="${SYSFS_ROOT:-/sys}" dev="${DEV_ROOT:-/dev}" c name drv ven link bp conn
-  GPU_CARD=() GPU_VENDOR=() GPU_DRIVER=() GPU_PATH=() GPU_BOOT=() GPU_OUTPUTS=() GPU_SLOT=()
+  GPU_CARD=() GPU_VENDOR=() GPU_DRIVER=() GPU_PATH=() GPU_BOOT=() GPU_OUTPUTS=() GPU_SLOT=() GPU_DEVICE=()
   for c in "$sys"/class/drm/card*; do
     name=${c##*/}
     [[ $name =~ ^card[0-9]+$ ]] || continue
@@ -69,6 +69,9 @@ detect_gpus() {
     case $drv in
       virtio_gpu | virtio-pci | qxl | vmwgfx | bochs | bochs-drm | vboxvideo | hyperv_drm | cirrus | cirrus-qemu) ven=virtual ;;
     esac
+    case $(_first_line "$c/device/vendor") in
+      0x1af4 | 0x1b36 | 0x15ad | 0x1234 | 0x80ee) ven=virtual ;;
+    esac
     bp="$dev/dri/$name"
     for link in "$dev"/dri/by-path/*-card; do
       [[ -e $link && $(basename "$(readlink -f "$link")") == "$name" ]] && { bp=$link; break; }
@@ -80,6 +83,7 @@ detect_gpus() {
     done
     GPU_CARD+=("$name") GPU_VENDOR+=("$ven") GPU_DRIVER+=("${drv:-none}") GPU_PATH+=("$bp")
     GPU_BOOT+=("$(_first_line "$c/device/boot_vga")") GPU_OUTPUTS+=("$conn")
+    GPU_DEVICE+=("$(_first_line "$c/device/device")")
     GPU_SLOT+=("$(basename "$(readlink -f "$c/device" 2>/dev/null)" 2>/dev/null || true)")
   done
 
@@ -125,9 +129,25 @@ classify_gpus() {
   fi
   NVIDIA_PROPRIETARY=false
   if i=$(gpu_index nvidia) && [[ ${GPU_DRIVER[i]} == nvidia ]]; then NVIDIA_PROPRIETARY=true; fi
+  # Turing (0x1e00) and newer use GSP firmware. An unreadable ID counts as new.
+  NVIDIA_GSP=true
+  if i=$(gpu_index nvidia) && [[ ${GPU_DEVICE[i]} == 0x* ]] && ((GPU_DEVICE[i] < 0x1e00)); then
+    NVIDIA_GSP=false
+  fi
+  # Pre-Broadwell Intel needs the i965 VA-API driver.
+  INTEL_VAAPI_DRIVER=iHD
+  if i=$(gpu_index intel) && [[ ${GPU_DEVICE[i]} == 0x* ]] && ((GPU_DEVICE[i] > 0 && GPU_DEVICE[i] < 0x1600)); then
+    INTEL_VAAPI_DRIVER=i965
+  fi
+  # Y, N or unknown.
   NVIDIA_MODESET=unknown
   local m="${SYSFS_ROOT:-/sys}/module/nvidia_drm/parameters/modeset"
-  [[ -r $m ]] && NVIDIA_MODESET=$(<"$m")
+  if [[ -r $m ]]; then
+    NVIDIA_MODESET=$(<"$m")
+    [[ $NVIDIA_MODESET == 1 ]] && NVIDIA_MODESET=Y
+  elif grep -qE '(^| )nvidia[-_]drm\.modeset=1( |$)' "${PROC_ROOT:-/proc}/cmdline" 2>/dev/null; then
+    NVIDIA_MODESET=Y
+  fi
   return 0
 }
 
@@ -146,7 +166,11 @@ detect_form_factor() {
   fi
   if [[ $VIRT != none ]]; then FORM_FACTOR=vm
   elif $HAS_BATTERY || $HAS_LID; then FORM_FACTOR=laptop
-  else FORM_FACTOR=desktop
+  else
+    case $(_first_line "$sys/class/dmi/id/chassis_type") in
+      8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) FORM_FACTOR=laptop ;;
+      *) FORM_FACTOR=desktop ;;
+    esac
   fi
 }
 
@@ -166,13 +190,20 @@ detect_keyboard() {
 detect_services() {
   DISPLAY_MANAGER=none
   local f="${ETC_ROOT:-/etc}/X11/default-display-manager"
-  [[ -r $f ]] && DISPLAY_MANAGER=$(basename "$(<"$f")")
+  local unit="${ETC_ROOT:-/etc}/systemd/system/display-manager.service"
+  if [[ -L $unit ]]; then
+    DISPLAY_MANAGER=$(basename "$(readlink -f "$unit")" .service)
+  elif [[ -r $f ]]; then
+    DISPLAY_MANAGER=$(basename "$(<"$f")")
+  fi
   SESSION_TYPE=${XDG_SESSION_TYPE:-tty}
   AUDIO=none
   if pgrep -x pipewire >/dev/null 2>&1; then
     AUDIO=pipewire
     pgrep -x wireplumber >/dev/null 2>&1 && AUDIO="pipewire+wireplumber"
   elif pgrep -x pulseaudio >/dev/null 2>&1; then AUDIO=pulseaudio
+  elif command -v wpctl >/dev/null 2>&1 || command -v pipewire >/dev/null 2>&1; then AUDIO="pipewire (not running)"
+  elif command -v pactl >/dev/null 2>&1; then AUDIO="pulseaudio (not running)"
   fi
   local sys="${SYSFS_ROOT:-/sys}"
   BLUETOOTH=no WIFI=no
@@ -212,8 +243,21 @@ print_summary() {
   printf '\n'
 }
 
+print_env() {
+  local v
+  for v in OS_ID OS_VERSION_ID OS_CODENAME UBUNTU_BASE KERNEL ARCH HYPR_VERSION VIRT FORM_FACTOR \
+    TOPOLOGY NVIDIA_PROPRIETARY NVIDIA_GSP NVIDIA_MODESET INTEL_VAAPI_DRIVER HAS_BATTERY HAS_BACKLIGHT \
+    HAS_KBD_BACKLIGHT HAS_TOUCHPAD HAS_LID BLUETOOTH WIFI AUDIO DISPLAY_MANAGER KB_LAYOUT; do
+    printf '%s=%q\n' "$v" "${!v}"
+  done
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -uo pipefail
-  detect_all
-  print_summary
+  case ${1-} in
+    '' | --table) detect_all; print_summary ;;
+    --env) detect_all; print_env ;;
+    -h | --help) echo "Usage: detect-system.sh [--table | --env]" ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
 fi

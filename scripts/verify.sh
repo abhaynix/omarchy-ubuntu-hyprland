@@ -11,6 +11,8 @@ verify_installation() {
     "$CONFIG_DIR/hypr/envs.conf"
     "$CONFIG_DIR/hypr/gpu-env.conf"
     "$CONFIG_DIR/hypr/local.conf"
+    "$CONFIG_DIR/hypr/monitors.local.conf"
+    "$CONFIG_DIR/hypr/generated/autostart-hw.conf"
     "$CONFIG_DIR/hypr/generated/monitors.conf"
     "$CONFIG_DIR/hypr/generated/input.conf"
     "$CONFIG_DIR/hypr/generated/hardware.conf"

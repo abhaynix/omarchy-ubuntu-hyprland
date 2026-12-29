@@ -1,0 +1,33 @@
+#!/bin/bash
+
+# Portable Wayland session launcher for GDM, SDDM, LightDM, or TTY.
+# Exports Omarchy/XDG defaults before handing off to Hyprland.
+
+set -euo pipefail
+
+export OMARCHY_PATH="${OMARCHY_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-ubuntu}"
+export XDG_SESSION_TYPE="wayland"
+export XDG_CURRENT_DESKTOP="Hyprland"
+export XDG_SESSION_DESKTOP="Hyprland"
+
+if [[ -d "$HOME/.local/bin" ]]; then
+  export PATH="$HOME/.local/bin:$OMARCHY_PATH/bin:$PATH"
+fi
+
+# Regenerate hardware overrides if missing (e.g. first login after disk move)
+GEN_SCRIPT="$OMARCHY_PATH/scripts/generate-hw-config.sh"
+HYPR_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+if [[ ! -f "$HYPR_DIR/generated/hardware.conf" && -x $GEN_SCRIPT ]]; then
+  "$GEN_SCRIPT" --out "$HYPR_DIR" >/dev/null 2>&1 || true
+fi
+
+if command -v start-hyprland >/dev/null 2>&1; then
+  exec start-hyprland "$@"
+elif command -v Hyprland >/dev/null 2>&1; then
+  exec Hyprland "$@"
+elif command -v hyprland >/dev/null 2>&1; then
+  exec hyprland "$@"
+else
+  echo "Error: Hyprland binary not found." >&2
+  exit 1
+fi

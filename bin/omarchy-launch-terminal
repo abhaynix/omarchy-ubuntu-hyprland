@@ -1,8 +1,23 @@
 #!/bin/bash
 
-# Launch Ghostty, inheriting the focused window's working directory when available
+# Launch the configured terminal (default: ghostty, with graceful fallbacks),
+# inheriting the focused window's working directory when available.
 
 set -euo pipefail
+
+term_bin=""
+for cand in "${TERMINAL:-}" ghostty kitty alacritty foot wezterm x-terminal-emulator gnome-terminal; do
+  [[ -n $cand ]] || continue
+  if command -v "$cand" >/dev/null 2>&1; then
+    term_bin="$cand"
+    break
+  fi
+done
+
+if [[ -z $term_bin ]]; then
+  echo "Error: no supported terminal emulator found." >&2
+  exit 1
+fi
 
 cwd=""
 if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
@@ -18,7 +33,13 @@ if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null 2>
 fi
 
 if [[ -n $cwd && -d $cwd ]]; then
-  exec ghostty --working-directory="$cwd" "$@"
-else
-  exec ghostty "$@"
+  case "$term_bin" in
+    ghostty)  exec "$term_bin" --working-directory="$cwd" "$@" ;;
+    kitty)    exec "$term_bin" --directory="$cwd" "$@" ;;
+    alacritty|foot) exec "$term_bin" --working-directory="$cwd" "$@" ;;
+    wezterm)  exec "$term_bin" start --cwd "$cwd" "$@" ;;
+    *)        cd "$cwd" && exec "$term_bin" "$@" ;;
+  esac
 fi
+
+exec "$term_bin" "$@"

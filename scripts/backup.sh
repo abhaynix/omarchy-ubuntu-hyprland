@@ -68,9 +68,29 @@ latest_backup() {
   [[ -n $last ]] && printf '%s\n' "$last"
 }
 
+# Backups made by the earlier installer on main: plain copies of ~/.config
+# entries, with no manifest.
+restore_plain_backup() {
+  local d last="" base
+  for base in "$BACKUP_BASE" "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/backups"; do
+    for d in "$base"/2*; do
+      [[ -d $d && $d != *.restored && ! -f $d/manifest.tsv ]] && last=$d
+    done
+    [[ -z $last ]] || break
+  done
+  [[ -n $last ]] || { err "No backup found in $BACKUP_BASE"; return 1; }
+  if [[ $DRY_RUN == true ]]; then
+    log "[dry-run] Would copy $last over $CONFIG_DIR"
+    return 0
+  fi
+  cp -a "$last/." "$CONFIG_DIR/"
+  mv "$last" "$last.restored"
+  log "Restored $last into $CONFIG_DIR"
+}
+
 uninstall_latest() {
   local dir n state path key val link safety pre=false
-  dir=$(latest_backup) || { err "No backup found in $BACKUP_BASE"; return 1; }
+  dir=$(latest_backup) || { restore_plain_backup; return; }
   [[ -f $dir/pre-install ]] && pre=true
   log "Restoring $dir"
   if [[ $DRY_RUN == true ]]; then
@@ -101,7 +121,8 @@ uninstall_latest() {
     done
     rm -rf "$DATA_DIR"
     if [[ -f /usr/share/wayland-sessions/omarchy-hyprland.desktop ]]; then
-      run_as_root rm -f /usr/share/wayland-sessions/omarchy-hyprland.desktop /usr/local/bin/omarchy-session ||
+      run_as_root rm -f /usr/share/wayland-sessions/omarchy-hyprland.desktop /usr/local/bin/omarchy-session \
+        /usr/local/bin/omarchy-hyprland-session ||
         warn "Remove the omarchy-hyprland session entry by hand"
     fi
   fi

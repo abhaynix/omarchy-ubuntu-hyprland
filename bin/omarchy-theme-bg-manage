@@ -1,0 +1,534 @@
+#!/bin/bash
+
+# Manage wallpapers (add, replace, replace-all, remove, reset, list, set) for any Omarchy theme.
+# User wallpapers are stored in ~/.config/omarchy/backgrounds/<theme>/ so built-in theme files
+# under $OMARCHY_PATH/themes/ are never mutated and survive reinstalls.
+# When ~/.config/omarchy/backgrounds/<theme>/.replace-defaults exists (and user dir has media),
+# only user wallpapers are shown/used for that theme.
+
+set -euo pipefail
+
+OMARCHY_PATH="${OMARCHY_PATH:-$HOME/.local/share/omarchy-ubuntu}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+USER_BG_ROOT="$CONFIG_HOME/omarchy/backgrounds"
+USER_THEMES_PATH="$CONFIG_HOME/omarchy/themes"
+OMARCHY_THEMES_PATH="$OMARCHY_PATH/themes"
+CURRENT_THEME_NAME_PATH="$STATE_DIR/current/theme.name"
+CURRENT_BACKGROUND_LINK="$STATE_DIR/current/background"
+THEME_BG_STATE_PATH="$STATE_DIR/theme-backgrounds"
+REPLACE_MARKER=".replace-defaults"
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-theme-bg-manage [command] [args...]
+
+Commands:
+  gui [theme]                         Open the GTK4 Wallpaper Manager (default)
+  list <theme>                        List all wallpapers for a theme
+  add <theme> <file_or_dir>...        Add wallpaper(s) to a theme
+  replace-all <theme> <file_or_dir>.. Replace ALL wallpapers of a theme with new media
+  replace <theme> <old> <new-file>    Replace a single wallpaper of a theme
+  remove <theme> <name-or-path>       Remove a wallpaper from a theme
+  reset <theme> [--keep-user]         Restore built-in default wallpapers for a theme
+  set <theme> <name-or-path>          Set active/remembered wallpaper for a theme
+
+Supported media: jpg, jpeg, png, gif, bmp, webp, mp4, m4v, mov, webm, mkv, avi
+EOF
+}
+
+is_media_file() {
+  case "${1,,}" in
+    *.jpg | *.jpeg | *.png | *.gif | *.bmp | *.webp | *.mp4 | *.m4v | *.mov | *.webm | *.mkv | *.avi)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+list_media_in_dir() {
+  local dir="$1"
+  [[ -d $dir ]] || return 0
+  find -L "$dir" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
+       -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+    -print0 2>/dev/null | sort -z
+}
+
+resolve_theme() {
+  local raw="$1"
+  local name="$raw"
+  if [[ ! -d $OMARCHY_THEMES_PATH/$name && ! -d $USER_THEMES_PATH/$name ]]; then
+    name=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
+  fi
+  if [[ -z $name || $name == .* || $name == */* ]]; then
+    echo "Invalid theme name: $raw" >&2
+    exit 1
+  fi
+  if [[ ! -d $OMARCHY_THEMES_PATH/$name && ! -d $USER_THEMES_PATH/$name ]]; then
+    echo "Theme '$name' does not exist" >&2
+    exit 1
+  fi
+  printf '%s\n' "$name"
+}
+
+default_bg_dirs() {
+  local theme="$1"
+  [[ -d $OMARCHY_THEMES_PATH/$theme/backgrounds ]] && printf '%s\n' "$OMARCHY_THEMES_PATH/$theme/backgrounds"
+  [[ -d $USER_THEMES_PATH/$theme/backgrounds ]] && printf '%s\n' "$USER_THEMES_PATH/$theme/backgrounds"
+  return 0
+}
+
+collect_default_files() {
+  local theme="$1"
+  local d f
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    while IFS= read -r -d '' f; do
+      printf '%s\0' "$f"
+    done < <(list_media_in_dir "$d")
+  done < <(default_bg_dirs "$theme")
+}
+
+collect_inputs() {
+  local src f
+  local -a found=()
+  for src in "$@"; do
+    if [[ -f $src ]]; then
+      if is_media_file "$src"; then
+        found+=("$(realpath "$src")")
+      else
+        echo "Skipping unsupported file: $src" >&2
+      fi
+    elif [[ -d $src ]]; then
+      while IFS= read -r -d '' f; do
+        found+=("$(realpath "$f")")
+      done < <(list_media_in_dir "$src")
+    else
+      echo "File or directory not found: $src" >&2
+    fi
+  done
+  if (( ${#found[@]} == 0 )); then
+    return 1
+  fi
+  printf '%s\0' "${found[@]}"
+}
+
+copy_unique() {
+  local src="$1"
+  local dest_dir="$2"
+  local base stem ext candidate n
+  base=$(basename "$src")
+  candidate="$dest_dir/$base"
+  if [[ -e $candidate ]]; then
+    if [[ "$(realpath "$src")" == "$(realpath "$candidate")" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    if [[ $base == *.* ]]; then
+      stem="${base%.*}"
+      ext=".${base##*.}"
+    else
+      stem="$base"
+      ext=""
+    fi
+    n=1
+    while [[ -e "$dest_dir/${stem}-${n}${ext}" ]]; do
+      n=$((n + 1))
+    done
+    candidate="$dest_dir/${stem}-${n}${ext}"
+  fi
+  cp -f -- "$src" "$candidate"
+  printf '%s\n' "$candidate"
+}
+
+is_active_theme() {
+  local theme="$1"
+  local active
+  active=$(cat "$CURRENT_THEME_NAME_PATH" 2>/dev/null || true)
+  [[ -n $active && $active == "$theme" ]]
+}
+
+apply_if_active() {
+  local theme="$1"
+  local bg="$2"
+  [[ -n $bg && -f $bg ]] || return 0
+  mkdir -p "$THEME_BG_STATE_PATH"
+  printf '%s\n' "$bg" >"$THEME_BG_STATE_PATH/$theme"
+  if is_active_theme "$theme" && [[ -x $OMARCHY_PATH/bin/omarchy-theme-bg-set ]]; then
+    "$OMARCHY_PATH/bin/omarchy-theme-bg-set" "$bg"
+  fi
+}
+
+first_media_in_dir() {
+  local dir="$1"
+  local f
+  while IFS= read -r -d '' f; do
+    printf '%s\n' "$f"
+    return 0
+  done < <(list_media_in_dir "$dir")
+  return 1
+}
+
+notify_user() {
+  local msg="$1"
+  if command -v notify-send >/dev/null 2>&1 && [[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
+    notify-send -u low "Omarchy Wallpapers" "$msg" 2>/dev/null || true
+  fi
+}
+
+# Materialize built-in default backgrounds into user_bg_dir with .replace-defaults,
+# skipping a specific basename if provided.
+materialize_defaults_except() {
+  local theme="$1"
+  local skip_name="$2"
+  local user_dir="$USER_BG_ROOT/$theme"
+  mkdir -p "$user_dir"
+  local -a defaults=()
+  mapfile -d '' -t defaults < <(collect_default_files "$theme")
+  local f base
+  for f in "${defaults[@]}"; do
+    base=$(basename "$f")
+    [[ -n $skip_name && $base == "$skip_name" ]] && continue
+    [[ -e $user_dir/$base ]] || cp -f -- "$f" "$user_dir/$base"
+  done
+  touch "$user_dir/$REPLACE_MARKER"
+}
+
+cmd_gui() {
+  local scripts_dir="$CONFIG_HOME/waybar/scripts"
+  if [[ ! -f $scripts_dir/wallpaper_manager.py ]]; then
+    scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/waybar/scripts"
+  fi
+  if [[ ! -f $scripts_dir/wallpaper_manager.py ]]; then
+    echo "wallpaper_manager.py not found in $scripts_dir" >&2
+    exit 1
+  fi
+  exec python3 "$scripts_dir/wallpaper_manager.py" "$@"
+}
+
+cmd_list() {
+  [[ $# -ge 1 ]] || { echo "Usage: omarchy-theme-bg-manage list <theme>" >&2; exit 1; }
+  local theme user_dir active_bg="" replaced=0
+  theme=$(resolve_theme "$1")
+  user_dir="$USER_BG_ROOT/$theme"
+  if is_active_theme "$theme" && [[ -L $CURRENT_BACKGROUND_LINK ]]; then
+    active_bg=$(readlink -f "$CURRENT_BACKGROUND_LINK" 2>/dev/null || true)
+  elif [[ -f $THEME_BG_STATE_PATH/$theme ]]; then
+    active_bg=$(<"$THEME_BG_STATE_PATH/$theme")
+  fi
+
+  local -a user_files=() default_files=()
+  [[ -d $user_dir ]] && mapfile -d '' -t user_files < <(list_media_in_dir "$user_dir")
+  if [[ -f $user_dir/$REPLACE_MARKER ]] && (( ${#user_files[@]} > 0 )); then
+    replaced=1
+  else
+    mapfile -d '' -t default_files < <(collect_default_files "$theme")
+  fi
+
+  if (( replaced == 1 )); then
+    echo "Theme: $theme (custom set replacing defaults)"
+  elif (( ${#user_files[@]} > 0 )); then
+    echo "Theme: $theme (defaults + user wallpapers)"
+  else
+    echo "Theme: $theme (defaults only)"
+  fi
+
+  local f mark base
+  for f in "${user_files[@]}"; do
+    base=$(basename "$f")
+    mark=" "
+    [[ -n $active_bg && "$(realpath "$f" 2>/dev/null || true)" == "$active_bg" ]] && mark="*"
+    printf '  [%s] %-8s %s\n' "$mark" "user" "$f"
+  done
+  for f in "${default_files[@]}"; do
+    base=$(basename "$f")
+    mark=" "
+    if [[ -n $active_bg ]] && { [[ "$(realpath "$f" 2>/dev/null || true)" == "$active_bg" ]] || [[ "$(basename "$active_bg")" == "$base" && "$active_bg" == *"/current/theme/backgrounds/"* ]]; }; then
+      mark="*"
+    fi
+    printf '  [%s] %-8s %s\n' "$mark" "default" "$f"
+  done
+
+  if (( ${#user_files[@]} == 0 && ${#default_files[@]} == 0 )); then
+    echo "  (no wallpapers found)"
+  fi
+}
+
+cmd_add() {
+  [[ $# -ge 2 ]] || { echo "Usage: omarchy-theme-bg-manage add <theme> <file_or_dir>..." >&2; exit 1; }
+  local theme user_dir
+  theme=$(resolve_theme "$1")
+  shift
+  user_dir="$USER_BG_ROOT/$theme"
+
+  local -a inputs=()
+  mapfile -d '' -t inputs < <(collect_inputs "$@") || {
+    echo "No supported image or video files found in provided paths." >&2
+    exit 1
+  }
+
+  mkdir -p "$user_dir"
+  local src dst count=0 first_added=""
+  for src in "${inputs[@]}"; do
+    dst=$(copy_unique "$src" "$user_dir")
+    [[ -z $first_added ]] && first_added="$dst"
+    count=$((count + 1))
+    echo "Added: $dst"
+  done
+
+  if (( count == 1 )) && [[ -n $first_added ]]; then
+    notify_user "Added $(basename "$first_added") to $theme"
+  else
+    notify_user "Added $count wallpapers to $theme"
+  fi
+}
+
+cmd_replace_all() {
+  [[ $# -ge 2 ]] || { echo "Usage: omarchy-theme-bg-manage replace-all <theme> <file_or_dir>..." >&2; exit 1; }
+  local theme user_dir
+  theme=$(resolve_theme "$1")
+  shift
+  user_dir="$USER_BG_ROOT/$theme"
+
+  local -a inputs=()
+  mapfile -d '' -t inputs < <(collect_inputs "$@") || {
+    echo "No supported image or video files found in provided paths." >&2
+    exit 1
+  }
+
+  mkdir -p "$user_dir"
+  # Copy new files into a staging directory first so we never wipe existing user
+  # wallpapers if a copy fails.
+  local stage
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/omarchy-bg-stage.XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+
+  local src first_dst="" count=0
+  for src in "${inputs[@]}"; do
+    local dst
+    dst=$(copy_unique "$src" "$stage")
+    [[ -z $first_dst ]] && first_dst="$(basename "$dst")"
+    count=$((count + 1))
+  done
+
+  # Clear existing media in user_dir
+  local old
+  while IFS= read -r -d '' old; do
+    rm -f -- "$old"
+  done < <(list_media_in_dir "$user_dir")
+
+  # Move staged files into user_dir and mark defaults replaced
+  local staged
+  while IFS= read -r -d '' staged; do
+    mv -f -- "$staged" "$user_dir/$(basename "$staged")"
+  done < <(list_media_in_dir "$stage")
+  touch "$user_dir/$REPLACE_MARKER"
+  rm -rf "$stage"
+  trap - EXIT
+
+  echo "Replaced all wallpapers for '$theme' with $count file(s)."
+  if [[ -n $first_dst ]]; then
+    apply_if_active "$theme" "$user_dir/$first_dst"
+  fi
+  notify_user "Replaced all wallpapers for $theme ($count files)"
+}
+
+cmd_replace() {
+  [[ $# -eq 3 ]] || { echo "Usage: omarchy-theme-bg-manage replace <theme> <old-name-or-path> <new-file>" >&2; exit 1; }
+  local theme old_ref new_file user_dir old_base
+  theme=$(resolve_theme "$1")
+  old_ref="$2"
+  new_file="$3"
+  user_dir="$USER_BG_ROOT/$theme"
+
+  if [[ ! -f $new_file ]] || ! is_media_file "$new_file"; then
+    echo "New wallpaper must be an existing supported image or video file: $new_file" >&2
+    exit 1
+  fi
+  new_file=$(realpath "$new_file")
+  old_base=$(basename "$old_ref")
+
+  local was_active=0
+  if is_active_theme "$theme" && [[ -L $CURRENT_BACKGROUND_LINK ]]; then
+    local cur_bg
+    cur_bg=$(readlink -f "$CURRENT_BACKGROUND_LINK" 2>/dev/null || true)
+    if [[ -n $cur_bg && ( "$cur_bg" == "$old_ref" || "$(basename "$cur_bg")" == "$old_base" ) ]]; then
+      was_active=1
+    fi
+  fi
+
+  local replaced_path=""
+  if [[ -f $user_dir/$old_base ]]; then
+    rm -f -- "$user_dir/$old_base"
+    replaced_path=$(copy_unique "$new_file" "$user_dir")
+  else
+    # Replacing a built-in default wallpaper: materialize other defaults into user_dir
+    # and mark .replace-defaults so the built-in one is truly replaced.
+    local found_default=0 f
+    while IFS= read -r -d '' f; do
+      if [[ "$(basename "$f")" == "$old_base" || "$f" == "$old_ref" ]]; then
+        found_default=1
+        break
+      fi
+    done < <(collect_default_files "$theme")
+
+    if (( found_default == 0 )); then
+      echo "Wallpaper '$old_ref' not found in theme '$theme'." >&2
+      exit 1
+    fi
+    materialize_defaults_except "$theme" "$old_base"
+    replaced_path=$(copy_unique "$new_file" "$user_dir")
+  fi
+
+  echo "Replaced '$old_base' with '$replaced_path' in theme '$theme'."
+  if (( was_active == 1 )); then
+    apply_if_active "$theme" "$replaced_path"
+  fi
+  notify_user "Replaced wallpaper in $theme"
+}
+
+cmd_remove() {
+  [[ $# -eq 2 ]] || { echo "Usage: omarchy-theme-bg-manage remove <theme> <name-or-path>" >&2; exit 1; }
+  local theme ref base user_dir removed=0 was_active=0
+  theme=$(resolve_theme "$1")
+  ref="$2"
+  base=$(basename "$ref")
+  user_dir="$USER_BG_ROOT/$theme"
+
+  if is_active_theme "$theme" && [[ -L $CURRENT_BACKGROUND_LINK ]]; then
+    local cur_bg
+    cur_bg=$(readlink -f "$CURRENT_BACKGROUND_LINK" 2>/dev/null || true)
+    if [[ -n $cur_bg && ( "$cur_bg" == "$ref" || "$(basename "$cur_bg")" == "$base" ) ]]; then
+      was_active=1
+    fi
+  fi
+
+  if [[ -f $user_dir/$base ]]; then
+    rm -f -- "$user_dir/$base"
+    removed=1
+    echo "Removed user wallpaper: $user_dir/$base"
+  else
+    local found_default=0 f
+    while IFS= read -r -d '' f; do
+      if [[ "$(basename "$f")" == "$base" || "$f" == "$ref" ]]; then
+        found_default=1
+        break
+      fi
+    done < <(collect_default_files "$theme")
+
+    if (( found_default == 1 )); then
+      materialize_defaults_except "$theme" "$base"
+      removed=1
+      echo "Removed default wallpaper '$base' from custom set for theme '$theme'."
+    fi
+  fi
+
+  if (( removed == 0 )); then
+    echo "Wallpaper '$ref' not found in theme '$theme'." >&2
+    exit 1
+  fi
+
+  # If active wallpaper was removed, pick the first remaining one
+  if (( was_active == 1 )); then
+    local next_bg=""
+    if next_bg=$(first_media_in_dir "$user_dir"); then
+      apply_if_active "$theme" "$next_bg"
+    elif [[ -f $user_dir/$REPLACE_MARKER ]]; then
+      rm -f -- "$user_dir/$REPLACE_MARKER"
+      local -a defs=()
+      mapfile -d '' -t defs < <(collect_default_files "$theme")
+      if (( ${#defs[@]} > 0 )); then
+        apply_if_active "$theme" "${defs[0]}"
+      fi
+    fi
+  fi
+  notify_user "Removed $base from $theme"
+}
+
+cmd_reset() {
+  [[ $# -ge 1 ]] || { echo "Usage: omarchy-theme-bg-manage reset <theme> [--keep-user]" >&2; exit 1; }
+  local theme keep_user=0 user_dir
+  theme=$(resolve_theme "$1")
+  shift
+  if [[ ${1:-} == "--keep-user" ]]; then
+    keep_user=1
+  fi
+  user_dir="$USER_BG_ROOT/$theme"
+
+  if [[ -d $user_dir ]]; then
+    rm -f -- "$user_dir/$REPLACE_MARKER"
+    if (( keep_user == 0 )); then
+      local f
+      while IFS= read -r -d '' f; do
+        rm -f -- "$f"
+      done < <(list_media_in_dir "$user_dir")
+      rmdir "$user_dir" 2>/dev/null || true
+    fi
+  fi
+
+  echo "Restored default wallpapers for theme '$theme'."
+  if is_active_theme "$theme"; then
+    local -a defs=()
+    mapfile -d '' -t defs < <(collect_default_files "$theme")
+    if (( ${#defs[@]} > 0 )); then
+      apply_if_active "$theme" "${defs[0]}"
+    fi
+  fi
+  notify_user "Restored default wallpapers for $theme"
+}
+
+cmd_set() {
+  [[ $# -eq 2 ]] || { echo "Usage: omarchy-theme-bg-manage set <theme> <name-or-path>" >&2; exit 1; }
+  local theme ref base user_dir target="" f
+  theme=$(resolve_theme "$1")
+  ref="$2"
+  base=$(basename "$ref")
+  user_dir="$USER_BG_ROOT/$theme"
+
+  if [[ -f $ref ]]; then
+    target=$(realpath "$ref")
+  elif [[ -f $user_dir/$base ]]; then
+    target=$(realpath "$user_dir/$base")
+  else
+    while IFS= read -r -d '' f; do
+      if [[ "$(basename "$f")" == "$base" ]]; then
+        target=$(realpath "$f")
+        break
+      fi
+    done < <(collect_default_files "$theme")
+  fi
+
+  if [[ -z $target || ! -f $target ]]; then
+    echo "Wallpaper '$ref' not found in theme '$theme'." >&2
+    exit 1
+  fi
+
+  apply_if_active "$theme" "$target"
+  echo "Set wallpaper for '$theme': $target"
+}
+
+main() {
+  local cmd="${1:-gui}"
+  shift || true
+  case "$cmd" in
+    gui) cmd_gui "$@" ;;
+    list | ls) cmd_list "$@" ;;
+    add) cmd_add "$@" ;;
+    replace-all | set-all) cmd_replace_all "$@" ;;
+    replace | change) cmd_replace "$@" ;;
+    remove | rm | delete) cmd_remove "$@" ;;
+    reset | restore) cmd_reset "$@" ;;
+    set) cmd_set "$@" ;;
+    -h | --help | help) usage ;;
+    *)
+      echo "Unknown command: $cmd" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"

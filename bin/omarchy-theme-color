@@ -188,6 +188,37 @@ parse_colors_file() {
   return 0
 }
 
+# Text-safe variants of palette colors. Palette values stay untouched for
+# borders and fills; each *_text / fg_muted token is its source color moved
+# toward the foreground only as far as needed to reach WCAG AA (4.5:1) on all
+# three surfaces (base, inset and raised). A theme may pin any of them.
+derive_contrast_tokens() {
+  local key source value
+  for key in fg_muted:dark_foreground accent_text:accent success_text:green warning_text:yellow error_text:red; do
+    source="${key#*:}"
+    key="${key%:*}"
+    [[ ${THEME_COLORS[$key]} ]] && continue
+    value=$(LC_ALL=C awk -v c="${THEME_COLORS[$source]}" -v fg="${THEME_COLORS[foreground]}" \
+      -v a="${THEME_COLORS[background]}" -v b="${THEME_COLORS[lighter_background]}" -v d="${THEME_COLORS[dark_background]}" '
+      function byte(h, i) { return (index("0123456789abcdef", tolower(substr(h, i, 1))) - 1) * 16 + index("0123456789abcdef", tolower(substr(h, i + 1, 1))) - 1 }
+      function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ^ 2.4 }
+      function lum(h) { return 0.2126 * lin(byte(h, 2)) + 0.7152 * lin(byte(h, 4)) + 0.0722 * lin(byte(h, 6)) }
+      function ratio(x, y,   p, q) { p = lum(x); q = lum(y); return p > q ? (p + 0.05) / (q + 0.05) : (q + 0.05) / (p + 0.05) }
+      BEGIN {
+        if (length(c) != 7 || length(fg) != 7 || length(a) != 7) { print c; exit }
+        if (length(b) != 7) b = a
+        if (length(d) != 7) d = a
+        out = c
+        for (i = 1; i <= 20 && (ratio(out, a) < 4.5 || ratio(out, b) < 4.5 || ratio(out, d) < 4.5); i++) {
+          out = "#"
+          for (j = 2; j <= 6; j += 2) out = out sprintf("%02x", int(byte(c, j) * (1 - i / 20) + byte(fg, j) * i / 20 + 0.5))
+        }
+        print out
+      }')
+    THEME_COLORS[$key]="$value"
+  done
+}
+
 resolve_theme_colors() {
   local key
 
@@ -303,6 +334,7 @@ if [[ $OUTPUT == "raw" ]]; then
 fi
 
 resolve_theme_colors
+derive_contrast_tokens
 
 if [[ $OUTPUT == "all" ]]; then
   while IFS= read -r key; do
