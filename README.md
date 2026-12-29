@@ -155,3 +155,9 @@ See [docs/compatibility-audit.md](docs/compatibility-audit.md) for the component
 - `Print` / `Super + Ctrl + Print` / `Alt + Print`: Screenshot / OCR / Screen Recording
 - `Super + Alt + W` / `Alt + Space`: Webcam PiP Overlay / Voxtype Voice Dictation
 - `Super + Escape`: System Power Menu
+
+## License
+
+Original code, scripts and the Ubuntu installer in this repository are licensed under the **MIT License** (see [LICENSE](LICENSE)).
+
+Upstream Omarchy code and assets, and other third-party icons, fonts and wallpapers, retain their respective licenses (see [ASSET_SOURCES.md](ASSET_SOURCES.md), [ASSET_LICENSES/](ASSET_LICENSES/) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
